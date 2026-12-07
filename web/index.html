@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CAN 调试 · 2K1000 外设调试盒</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">⌁</span>
+          <div><strong>外设调试盒</strong><small>LOONGSON 2K1000</small></div>
+        </div>
+        <nav aria-label="外设">
+          <a href="/" aria-current="page"
+            ><span aria-hidden="true">◇</span> CAN 调试</a
+          >
+        </nav>
+      </aside>
+      <main>
+        <header class="top">
+          <h1>CAN 调试</h1>
+          <span id="connection" class="pill">连接中</span>
+        </header>
+        <section class="channels" aria-label="通道状态" id="channels"></section>
+        <div class="controls">
+          <section class="panel">
+            <h2>通道配置</h2>
+            <form id="configure">
+              <div class="fields">
+                <label
+                  >通道<select id="config-channel">
+                    <option>can0</option>
+                    <option>can1</option>
+                  </select></label
+                >
+                <label
+                  >波特率<select id="bitrate">
+                    <option value="125000">125 kbit/s</option>
+                    <option value="250000" selected>250 kbit/s</option>
+                    <option value="500000">500 kbit/s</option>
+                    <option value="1000000">1000 kbit/s</option>
+                    <option value="100000">100 kbit/s</option>
+                    <option value="200000">200 kbit/s</option>
+                  </select></label
+                >
+              </div>
+              <div class="actions">
+                <button type="submit" class="primary">配置并启用</button
+                ><button id="stop" type="button">停用通道</button>
+              </div>
+            </form>
+          </section>
+          <section class="panel">
+            <h2>发送报文</h2>
+            <form id="send">
+              <div class="fields sender">
+                <label
+                  >通道<select id="tx-channel">
+                    <option>can0</option>
+                    <option>can1</option>
+                  </select></label
+                >
+                <label
+                  >帧格式<select id="format">
+                    <option value="s">标准帧 · 11 位</option>
+                    <option value="e">扩展帧 · 29 位</option>
+                  </select></label
+                >
+                <label
+                  >CAN ID（HEX）<input
+                    id="identifier"
+                    required
+                    value="123"
+                    maxlength="10"
+                    spellcheck="false"
+                    autocomplete="off"
+                /></label>
+              </div>
+              <label class="payload"
+                >数据（HEX，0–8 字节）<input
+                  id="payload"
+                  placeholder="例如 11 22 33 44"
+                  maxlength="32"
+                  spellcheck="false"
+                  autocomplete="off"
+              /></label>
+              <div class="actions">
+                <button type="submit" class="primary">
+                  发送一帧 <span aria-hidden="true">↗</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+        <p id="notice" class="notice" role="status"></p>
+        <section class="panel monitor" aria-labelledby="monitor-title">
+          <header>
+            <h2 id="monitor-title">报文监视</h2>
+            <div class="toolbar">
+              <select id="filter" aria-label="过滤通道">
+                <option value="all">全部通道</option>
+                <option>can0</option>
+                <option>can1</option></select
+              ><button type="button" id="pause" aria-pressed="false">
+                暂停</button
+              ><button type="button" id="clear">清空</button
+              ><button type="button" id="export">导出 CSV</button>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">时间</th>
+                  <th scope="col">通道</th>
+                  <th scope="col">方向</th>
+                  <th scope="col">CAN ID</th>
+                  <th scope="col">格式</th>
+                  <th scope="col">DLC</th>
+                  <th scope="col">数据（HEX）</th>
+                </tr>
+              </thead>
+              <tbody id="frames"></tbody>
+            </table>
+            <p id="empty">等待报文…</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

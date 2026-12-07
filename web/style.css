@@ -1,0 +1,378 @@
+:root {
+  color-scheme: dark;
+  --page: #0d1320;
+  --side: #101827;
+  --panel: #141e30;
+  --line: #26364e;
+  --ink: #e9f1ff;
+  --muted: #9aaec9;
+  --blue: #5dabff;
+  --cyan: #5ce4dc;
+  --green: #64dea5;
+  --red: #ff969b;
+  font:
+    15px/1.45 "Segoe UI",
+    "Microsoft YaHei UI",
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button,
+select {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 100vh;
+}
+.sidebar {
+  background: var(--side);
+  border-right: 1px solid var(--line);
+  padding: 28px 18px;
+}
+.brand {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 0 5px;
+}
+.brand-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid #356588;
+  border-radius: 11px;
+  background: #152e48;
+  color: var(--cyan);
+  font-size: 30px;
+  line-height: 1;
+}
+.brand small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  margin-top: 2px;
+}
+.sidebar nav {
+  margin-top: 33px;
+}
+.sidebar a {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  text-decoration: none;
+  background: #192e49;
+  color: #abd4ff;
+  border: 1px solid #284d76;
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-weight: 650;
+}
+.sidebar a span {
+  color: var(--cyan);
+}
+main {
+  width: 100%;
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 32px clamp(18px, 3vw, 48px);
+}
+.top,
+.monitor header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 34px;
+  letter-spacing: -0.03em;
+}
+h2 {
+  font-size: 17px;
+  margin-bottom: 15px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: #111b2c;
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pill.good {
+  color: var(--green);
+}
+.pill.demo {
+  color: var(--cyan);
+}
+.pill.bad,
+.notice.bad {
+  color: var(--red);
+}
+.channels,
+.controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+  margin-top: 17px;
+}
+.channels {
+  margin-top: 24px;
+}
+.panel,
+.channel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.panel {
+  padding: 17px;
+}
+.channel {
+  padding: 14px 17px;
+  display: grid;
+  gap: 7px;
+}
+.channel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.channel strong,
+.metrics b,
+table,
+input {
+  font-family: Consolas, "SFMono-Regular", monospace;
+}
+.channel strong {
+  color: #c9e3ff;
+  font-size: 17px;
+}
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.metrics b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.fields.sender {
+  grid-template-columns: 0.7fr 1.15fr 1fr;
+}
+label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+input,
+select,
+button {
+  color: var(--ink);
+  background: #0f192a;
+  border: 1px solid #304563;
+  border-radius: 7px;
+  padding: 7px 10px;
+  min-width: 0;
+  height: 35px;
+}
+input,
+select {
+  width: 100%;
+}
+button {
+  font-size: 13px;
+  white-space: nowrap;
+}
+button:hover {
+  background: #203451;
+}
+button.primary {
+  color: #061626;
+  background: var(--blue);
+  border-color: var(--blue);
+  font-weight: 700;
+}
+button.primary:hover {
+  background: #8dc7ff;
+}
+.actions,
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.actions,
+.payload {
+  margin-top: 12px;
+}
+.notice {
+  min-height: 26px;
+  padding: 4px 0;
+  color: var(--green);
+  font-size: 13px;
+}
+.monitor {
+  padding: 0;
+  overflow: hidden;
+}
+.monitor header {
+  padding: 13px 16px;
+}
+.monitor h2 {
+  margin: 0;
+}
+.toolbar select {
+  width: auto;
+}
+.table-wrap {
+  overflow: auto;
+  min-height: 150px;
+  max-height: 48vh;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+  font-size: 13px;
+}
+th,
+td {
+  text-align: left;
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+}
+th {
+  font:
+    600 12px/1.45 "Segoe UI",
+    "Microsoft YaHei UI",
+    sans-serif;
+  color: var(--muted);
+  background: #101a2b;
+  position: sticky;
+  top: 0;
+}
+td:nth-child(4) {
+  color: #b3d7ff;
+}
+.rx {
+  color: var(--cyan);
+}
+.tx {
+  color: #a5b9ff;
+}
+#empty {
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 920px) {
+  .layout {
+    grid-template-columns: 156px minmax(0, 1fr);
+  }
+  .sidebar {
+    padding: 24px 11px;
+  }
+  .controls {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 590px) {
+  .layout {
+    display: block;
+  }
+  .sidebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .sidebar nav {
+    margin: 0;
+  }
+  .brand-icon {
+    width: 34px;
+    height: 34px;
+  }
+  .sidebar a {
+    padding: 6px 8px;
+  }
+  .channels {
+    gap: 8px;
+  }
+  .channel {
+    padding: 10px;
+  }
+  .monitor header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .fields.sender {
+    grid-template-columns: 1fr 1fr;
+  }
+  .fields.sender label:last-child {
+    grid-column: span 2;
+  }
+  main {
+    padding: 18px 13px;
+  }
+  h1 {
+    font-size: 27px;
+  }
+}
