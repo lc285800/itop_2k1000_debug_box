@@ -127,7 +127,9 @@ static void serve(int fd)
         error(out, 405, "Method Not Allowed", "不支持该请求方式。");
     } else if (result != 200) {
         error(out, 400, "Bad Request", "请求格式无效。");
-    } else if (post && (!strcmp(path, "/api/can/up") || !strcmp(path, "/api/can/down") || !strcmp(path, "/api/can/send"))) {
+    } else if (post && (!strcmp(path, "/api/can/up") || !strcmp(path, "/api/can/down") ||
+                       !strcmp(path, "/api/can/send") || !strcmp(path, "/api/can/periodic-start") ||
+                       !strcmp(path, "/api/can/periodic-stop"))) {
         const char *message = can_action(path + strlen("/api/can/"), body);
         if (message) error(out, 400, "Bad Request", message);
         else {
@@ -195,8 +197,9 @@ int main(int argc, char **argv)
     fprintf(stderr, "CAN debug box: http://%s/ (%s)\n", host_header, demo ? "demo" : "SocketCAN");
     fds[0].fd = fd;
     for (;;) {
+        int timeout = can_periodic_timeout();
         can_pollfds(fds + 1);
-        if (poll(fds, 1 + CAN_CHANNEL_COUNT, -1) < 0) {
+        if (poll(fds, 1 + CAN_CHANNEL_COUNT, timeout) < 0) {
             if (errno == EINTR) continue;
             perror("poll");
             break;

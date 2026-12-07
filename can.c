@@ -15,6 +15,21 @@
 #include <unistd.h>
 
 #define FRAME_COUNT 512
+#define MIN_PERIOD_MS 10
+#define MAX_PERIOD_MS 60000
+#define MAX_REPEAT_COUNT 99999
+
+enum periodic_state { PERIOD_IDLE, PERIOD_RUNNING, PERIOD_COMPLETE, PERIOD_STOPPED, PERIOD_FAILED };
+
+struct periodic_task {
+    struct can_frame frame;
+    unsigned interval;
+    unsigned count;
+    unsigned long long sent;
+    unsigned long long due;
+    enum periodic_state state;
+    const char *error;
+};
 
 struct channel {
     const char *name;
@@ -24,11 +39,14 @@ struct channel {
     unsigned bitrate;
     unsigned long long rx;
     unsigned long long tx;
+    struct periodic_task periodic;
 };
 
 struct event {
     struct can_frame frame;
     unsigned long long ms;
+    unsigned long long periodic_index;
+    unsigned periodic_total;
     unsigned channel;
     int tx;
 };
@@ -39,6 +57,18 @@ static unsigned long long latest;
 static char epoch[64];
 static int demo_mode;
 static int control_socket = -1;
+
+static unsigned long long monotonic_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (unsigned long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void stop_periodic(struct channel *link)
+{
+    if (link->periodic.state == PERIOD_RUNNING) link->periodic.state = PERIOD_STOPPED;
+}
 
 static void close_channel(struct channel *link)
 {
@@ -56,6 +86,7 @@ static void refresh(struct channel *link)
     if (demo_mode) return;
     index = if_nametoindex(link->name);
     if (index != (unsigned)link->index) {
+        stop_periodic(link);
         close_channel(link);
         link->bitrate = 0;
         link->index = index;
@@ -64,6 +95,7 @@ static void refresh(struct channel *link)
     snprintf(request.ifr_name, sizeof(request.ifr_name), "%s", link->name);
     link->up = index && ioctl(control_socket, SIOCGIFFLAGS, &request) == 0 && (request.ifr_flags & IFF_UP);
     if (!link->up) {
+        stop_periodic(link);
         close_channel(link);
         return;
     }
@@ -119,13 +151,16 @@ void can_pollfds(struct pollfd *fds)
     }
 }
 
-static void record(unsigned index, int tx, const struct can_frame *frame)
+static void record(unsigned index, int tx, const struct can_frame *frame,
+                   const struct periodic_task *task)
 {
     struct timespec now;
     struct event *event = &frames[latest++ % FRAME_COUNT];
     clock_gettime(CLOCK_REALTIME, &now);
     event->frame = *frame;
     event->ms = (unsigned long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+    event->periodic_index = task ? task->sent : 0;
+    event->periodic_total = task ? task->count : 0;
     event->channel = index;
     event->tx = tx;
     if (tx) channels[index].tx++;
@@ -145,7 +180,7 @@ void can_receive(const struct pollfd *fds)
         if (!(fds[i].revents & POLLIN)) continue;
         for (budget = 0; budget < 128; budget++) {
             if (read(fds[i].fd, &frame, sizeof(frame)) != sizeof(frame)) break;
-            if (frame.can_dlc <= 8) record(i, 0, &frame);
+            if (frame.can_dlc <= 8) record(i, 0, &frame, NULL);
         }
     }
 }
@@ -163,7 +198,24 @@ static void print_frame(FILE *out, const struct event *event)
             event->ms, channels[event->channel].name, event->tx ? "TX" : "RX",
             extended ? 8 : 3, id, extended ? "true" : "false", remote ? "true" : "false", frame->can_dlc);
     if (!remote) for (i = 0; i < frame->can_dlc; i++) fprintf(out, "%02X", frame->data[i]);
-    fputs("\"}", out);
+    fputc('"', out);
+    if (event->periodic_index) {
+        fprintf(out, ",\"periodic\":{\"index\":%llu,\"total\":%u}",
+                event->periodic_index, event->periodic_total);
+    }
+    fputc('}', out);
+}
+
+static void print_periodic(FILE *out, const struct periodic_task *task)
+{
+    static const char *const states[] = {"idle", "running", "complete", "stopped", "failed"};
+    int extended = !!(task->frame.can_id & CAN_EFF_FLAG);
+    unsigned id = task->frame.can_id & (extended ? CAN_EFF_MASK : CAN_SFF_MASK);
+
+    fprintf(out, "{\"state\":\"%s\",\"interval\":%u,\"count\":%u,\"sent\":%llu,"
+            "\"id\":\"%0*X\",\"remote\":%s,\"error\":\"%s\"}",
+            states[task->state], task->interval, task->count, task->sent, extended ? 8 : 3, id,
+            task->frame.can_id & CAN_RTR_FLAG ? "true" : "false", task->error ? task->error : "");
 }
 
 void can_status(FILE *out, unsigned long long since, unsigned limit)
@@ -181,9 +233,11 @@ void can_status(FILE *out, unsigned long long since, unsigned limit)
     for (i = 0; i < CAN_CHANNEL_COUNT; i++) {
         struct channel *link = &channels[i];
         refresh(link);
-        fprintf(out, "%s{\"name\":\"%s\",\"present\":%s,\"up\":%s,\"bitrate\":%u,\"rx\":%llu,\"tx\":%llu}",
+        fprintf(out, "%s{\"name\":\"%s\",\"present\":%s,\"up\":%s,\"bitrate\":%u,\"rx\":%llu,\"tx\":%llu,\"periodic\":",
                 i ? "," : "", link->name, demo_mode || link->index ? "true" : "false",
                 link->up ? "true" : "false", link->bitrate, link->rx, link->tx);
+        print_periodic(out, &link->periodic);
+        fputc('}', out);
     }
     fputs("],\"frames\":[", out);
     if (limit) {
@@ -218,11 +272,20 @@ static int hex_nibble(char value)
     return -1;
 }
 
-static const char *transmit(unsigned index, const char *format, const char *id, const char *data)
+static int parse_unsigned(const char *value, unsigned min, unsigned max, unsigned *result)
 {
-    struct can_frame frame = {0};
-    struct channel *link = &channels[index];
-    struct channel *peer = &channels[1 - index];
+    unsigned long parsed;
+    if (!value || !*value || strspn(value, "0123456789") != strlen(value)) return 0;
+    parsed = strtoul(value, NULL, 10);
+    if (parsed < min || parsed > max) return 0;
+    *result = parsed;
+    return 1;
+}
+
+static const char *parse_frame(struct can_frame *frame, const char *format, const char *id,
+                               const char *type, const char *data)
+{
+    unsigned dlc;
     size_t i, length = strlen(data);
 
     if (strcmp(format, "s") && strcmp(format, "e")) return "请选择标准帧或扩展帧。";
@@ -230,36 +293,129 @@ static const char *transmit(unsigned index, const char *format, const char *id, 
     for (i = 0; id[i]; i++) {
         int nibble = hex_nibble(id[i]);
         if (nibble < 0) return "CAN ID 必须为十六进制。";
-        frame.can_id = frame.can_id * 16 + nibble;
+        frame->can_id = frame->can_id * 16 + nibble;
     }
-    if (frame.can_id > (*format == 's' ? CAN_SFF_MASK : CAN_EFF_MASK)) return "CAN ID 超出帧格式范围。";
-    if (*format == 'e') frame.can_id |= CAN_EFF_FLAG;
+    if (frame->can_id > (*format == 's' ? CAN_SFF_MASK : CAN_EFF_MASK)) return "CAN ID 超出帧格式范围。";
+    if (*format == 'e') frame->can_id |= CAN_EFF_FLAG;
+    if (!strcmp(type, "r")) {
+        if (!parse_unsigned(data, 0, 8, &dlc)) return "远程请求帧的 DLC 必须为 0～8。";
+        frame->can_id |= CAN_RTR_FLAG;
+        frame->can_dlc = dlc;
+        return NULL;
+    }
+    if (strcmp(type, "d")) return "请选择数据帧或远程请求帧。";
     if (!strcmp(data, "-")) length = 0;
     if (length > 16 || length % 2) return "数据需要为 0～8 字节。";
     for (i = 0; i < length; i += 2) {
         int high = hex_nibble(data[i]);
         int low = hex_nibble(data[i + 1]);
         if (high < 0 || low < 0) return "数据必须为十六进制。";
-        frame.data[i / 2] = (high << 4) | low;
+        frame->data[i / 2] = (high << 4) | low;
     }
-    frame.can_dlc = length / 2;
+    frame->can_dlc = length / 2;
+    return NULL;
+}
+
+static const char *transmit(unsigned index, const struct can_frame *frame,
+                            struct periodic_task *task)
+{
+    struct channel *link = &channels[index];
+    struct channel *peer = &channels[1 - index];
+
     if (!link->up) return "请先启用发送通道。";
     if (!demo_mode && link->fd < 0) return "无法打开该通道的 SocketCAN 接口。";
-    if (!demo_mode && write(link->fd, &frame, sizeof(frame)) != sizeof(frame)) {
+    if (!demo_mode && write(link->fd, frame, sizeof(*frame)) != sizeof(*frame)) {
         if (errno == ENOBUFS || errno == EAGAIN) return "发送队列已满，请检查总线和对端。";
         fprintf(stderr, "%s SocketCAN write: %s\n", link->name, strerror(errno));
         return "发送失败，请检查通道和总线。";
     }
-    record(index, 1, &frame);
-    if (demo_mode && peer->up && peer->bitrate == link->bitrate) record(1 - index, 0, &frame);
+    if (task) task->sent++;
+    record(index, 1, frame, task);
+    if (demo_mode && peer->up && peer->bitrate == link->bitrate) record(1 - index, 0, frame, NULL);
     return NULL;
+}
+
+int can_periodic_timeout(void)
+{
+    int timeout = -1;
+    unsigned i;
+
+    for (i = 0; i < CAN_CHANNEL_COUNT; i++) {
+        struct channel *link = &channels[i];
+        struct periodic_task *task = &link->periodic;
+        unsigned long long now;
+        int wait;
+
+        if (task->state != PERIOD_RUNNING) continue;
+        now = monotonic_ms();
+        if (now >= task->due) {
+            refresh(link);
+            if (task->state != PERIOD_RUNNING) continue;
+            task->error = transmit(i, &task->frame, task);
+            if (task->error) {
+                task->state = PERIOD_FAILED;
+                continue;
+            }
+            if (task->count && task->sent >= task->count) {
+                task->state = PERIOD_COMPLETE;
+                continue;
+            }
+            now = monotonic_ms();
+            task->due = now + task->interval;
+        }
+        wait = (int)(task->due - now);
+        if (timeout < 0 || wait < timeout) timeout = wait;
+    }
+    return timeout;
+}
+
+static const char *start_periodic(unsigned index, const struct can_frame *frame, unsigned interval, unsigned count)
+{
+    struct channel *link = &channels[index];
+    struct periodic_task *task = &link->periodic;
+
+    if (!link->up) return "请先启用发送通道。";
+    if (!demo_mode && link->fd < 0) return "无法打开该通道的 SocketCAN 接口。";
+    if (task->state == PERIOD_RUNNING) return "该通道已有周期任务，请先停止。";
+    *task = (struct periodic_task){
+        .frame = *frame, .interval = interval, .count = count,
+        .due = monotonic_ms(), .state = PERIOD_RUNNING
+    };
+    return NULL;
+}
+
+static const char *send_action(unsigned index, const char *format, char **save, int periodic)
+{
+    struct can_frame frame = {0};
+    const char *id = strtok_r(NULL, " ", save);
+    const char *type = strtok_r(NULL, " ", save);
+    const char *data = strtok_r(NULL, " ", save);
+    const char *message;
+    unsigned interval, count;
+
+    if (!format || !id || !type) return "报文字段无效。";
+    if (!data && !periodic) {
+        data = type;
+        type = "d";
+    }
+    if (!data) return "报文字段无效。";
+    message = parse_frame(&frame, format, id, type, data);
+    if (message) return message;
+    if (!periodic) {
+        if (strtok_r(NULL, " ", save)) return "报文字段无效。";
+        return transmit(index, &frame, NULL);
+    }
+    if (!parse_unsigned(strtok_r(NULL, " ", save), MIN_PERIOD_MS, MAX_PERIOD_MS, &interval)) return "周期必须为 10～60000 ms。";
+    if (!parse_unsigned(strtok_r(NULL, " ", save), 0, MAX_REPEAT_COUNT, &count) || strtok_r(NULL, " ", save)) {
+        return "发送次数必须为 0～99999，0 表示持续发送。";
+    }
+    return start_periodic(index, &frame, interval, count);
 }
 
 const char *can_action(const char *action, char *body)
 {
-    char *name, *value, *id, *data, *save = NULL, *end;
-    unsigned index;
-    unsigned long bitrate;
+    char *name, *value, *save = NULL;
+    unsigned index, bitrate;
     struct channel *link;
 
     name = strtok_r(body, " ", &save);
@@ -268,25 +424,26 @@ const char *can_action(const char *action, char *body)
     index = name[3] - '0';
     link = &channels[index];
     refresh(link);
-    if (!demo_mode && !link->index) return "板卡未提供该 CAN 接口。";
-    if (!strcmp(action, "send")) {
-        id = strtok_r(NULL, " ", &save);
-        data = strtok_r(NULL, " ", &save);
-        if (!value || !id || !data || strtok_r(NULL, " ", &save)) return "报文字段无效。";
-        return transmit(index, value, id, data);
+    if (!strcmp(action, "periodic-stop")) {
+        if (value) return "停止参数无效。";
+        stop_periodic(link);
+        return NULL;
     }
+    if (!demo_mode && !link->index) return "板卡未提供该 CAN 接口。";
+    if (!strcmp(action, "send")) return send_action(index, value, &save, 0);
+    if (!strcmp(action, "periodic-start")) return send_action(index, value, &save, 1);
     if (!strcmp(action, "down")) {
         if (value) return "停用参数无效。";
         if (!demo_mode && ip_link(link->name, "down", NULL)) return "停用失败，请检查运行权限。";
+        stop_periodic(link);
         close_channel(link);
         link->up = 0;
         return NULL;
     }
-    if (!value || strtok_r(NULL, " ", &save) || strspn(value, "0123456789") != strlen(value)) return "波特率无效。";
-    bitrate = strtoul(value, &end, 10);
-    if (*end || bitrate < 10000 || bitrate > 1000000) return "波特率需在 10～1000 kbit/s 之间。";
+    if (!parse_unsigned(value, 10000, 1000000, &bitrate) || strtok_r(NULL, " ", &save)) return "波特率需在 10～1000 kbit/s 之间。";
     if (!demo_mode) {
         if (link->up && ip_link(link->name, "down", NULL)) return "无法关闭接口以重新配置，请检查权限。";
+        stop_periodic(link);
         close_channel(link);
         if (ip_link(link->name, NULL, value)) {
             if (link->up) ip_link(link->name, "up", NULL);
@@ -301,6 +458,7 @@ const char *can_action(const char *action, char *body)
         refresh(link);
         if (link->fd < 0) return "通道已启用，但无法打开 SocketCAN 接口。";
     } else {
+        stop_periodic(link);
         link->bitrate = bitrate;
         link->up = 1;
     }

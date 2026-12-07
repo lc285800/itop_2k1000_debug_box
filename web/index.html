@@ -80,7 +80,21 @@
                     autocomplete="off"
                 /></label>
               </div>
-              <label class="payload"
+              <div class="fields payload">
+                <label
+                  >帧类型<select id="frame-type">
+                    <option value="d">数据帧</option>
+                    <option value="r">远程请求帧（RTR）</option>
+                  </select></label
+                >
+                <label
+                  >发送方式<select id="send-mode">
+                    <option value="single">单次</option>
+                    <option value="periodic">周期</option>
+                  </select></label
+                >
+              </div>
+              <label class="payload" id="data-field"
                 >数据（HEX，0–8 字节）<input
                   id="payload"
                   placeholder="例如 11 22 33 44"
@@ -88,9 +102,42 @@
                   spellcheck="false"
                   autocomplete="off"
               /></label>
+              <label class="payload" id="dlc-field" hidden>
+                请求长度（DLC）<input
+                  id="request-dlc"
+                  type="number"
+                  min="0"
+                  max="8"
+                  value="8"
+                  disabled
+                />
+              </label>
+              <div class="fields payload" id="period-fields" hidden>
+                <label
+                  >周期（ms）<input
+                    id="period-ms"
+                    type="number"
+                    min="10"
+                    max="60000"
+                    value="100"
+                    disabled
+                /></label>
+                <label
+                  >次数（0 为持续）<input
+                    id="period-count"
+                    type="number"
+                    min="0"
+                    max="99999"
+                    value="10"
+                    disabled
+                /></label>
+              </div>
               <div class="actions">
-                <button type="submit" class="primary">
-                  发送一帧 <span aria-hidden="true">↗</span>
+                <button type="submit" class="primary" id="send-submit">
+                  发送一帧
+                </button>
+                <button type="button" id="stop-periodic" disabled>
+                  停止周期发送
                 </button>
               </div>
             </form>
@@ -116,10 +163,12 @@
               <thead>
                 <tr>
                   <th scope="col">时间</th>
+                  <th scope="col">周期序号</th>
                   <th scope="col">通道</th>
                   <th scope="col">方向</th>
                   <th scope="col">CAN ID</th>
                   <th scope="col">格式</th>
+                  <th scope="col">类型</th>
                   <th scope="col">DLC</th>
                   <th scope="col">数据（HEX）</th>
                 </tr>

@@ -9,6 +9,7 @@
 void can_init(int demo);
 void can_pollfds(struct pollfd *fds);
 void can_receive(const struct pollfd *fds);
+int can_periodic_timeout(void);
 void can_status(FILE *out, unsigned long long since, unsigned limit);
 const char *can_action(const char *action, char *body);
 

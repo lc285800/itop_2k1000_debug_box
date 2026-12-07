@@ -10,6 +10,8 @@ const localTime = new Intl.DateTimeFormat('zh-CN', {
 let latestLink = [];
 let pending = false;
 
+const taskStates = { running: '发送中', complete: '已完成', stopped: '已停止', failed: '已中止' };
+
 function status(text, kind = '') {
   get('notice').textContent = text;
   get('notice').className = `notice ${kind}`;
@@ -21,7 +23,8 @@ function renderChannels(links) {
     const card = document.createElement('article');
     card.className = 'channel';
     card.innerHTML = '<div class="channel-head"><strong></strong><span class="pill"></span></div>' +
-      '<div class="metrics"><span>波特率 <b></b></span><span>RX <b></b></span><span>TX <b></b></span></div>';
+      '<div class="metrics"><span>波特率 <b></b></span><span>RX <b></b></span><span>TX <b></b></span></div>' +
+      '<p class="period-status" hidden></p>';
     card.querySelector('strong').textContent = link.name;
     const badge = card.querySelector('.pill');
     badge.textContent = !link.present ? '未识别' : link.up ? '已启用' : '已停用';
@@ -30,9 +33,45 @@ function renderChannels(links) {
     rate.textContent = link.bitrate ? `${link.bitrate / 1000} kbit/s` : '—';
     rx.textContent = link.rx;
     tx.textContent = link.tx;
+    const task = link.periodic;
+    if (task && task.state !== 'idle') {
+      const summary = card.querySelector('.period-status');
+      const count = task.count ? `${task.sent}/${task.count}` : task.sent;
+      summary.hidden = false;
+      summary.classList.toggle('active', task.state === 'running');
+      summary.classList.toggle('failed', task.state === 'failed');
+      summary.textContent = `周期${taskStates[task.state]} · ${task.id}${task.remote ? ' RTR' : ''} · ${task.interval} ms · ${count} 帧`;
+      if (task.error) summary.textContent += ` · ${task.error}`;
+    }
     return card;
   });
   get('channels').replaceChildren(...cards);
+  updateButtons();
+}
+
+function updateButtons() {
+  document.querySelectorAll('form button').forEach((button) => { button.disabled = pending; });
+  const task = latestLink.find((link) => link.name === get('tx-channel').value)?.periodic;
+  const running = task?.state === 'running';
+  get('stop-periodic').disabled = pending || !running;
+  get('send-submit').disabled = pending || (running && get('send-mode').value === 'periodic');
+}
+
+function updateSendForm() {
+  const remote = get('frame-type').value === 'r';
+  const periodic = get('send-mode').value === 'periodic';
+  get('data-field').hidden = remote;
+  get('payload').disabled = remote;
+  get('dlc-field').hidden = !remote;
+  get('request-dlc').disabled = !remote;
+  get('request-dlc').required = remote;
+  get('period-fields').hidden = !periodic;
+  for (const id of ['period-ms', 'period-count']) {
+    get(id).disabled = !periodic;
+    get(id).required = periodic;
+  }
+  get('send-submit').textContent = periodic ? '启动周期发送' : '发送一帧';
+  updateButtons();
 }
 
 function visibleRows() {
@@ -44,17 +83,21 @@ function rowValues(frame) {
   const date = new Date(frame.ms);
   const time = `${localTime.format(date)}.${String(date.getMilliseconds()).padStart(3, '0')}`;
   return [time, frame.channel, frame.direction, frame.id, frame.extended ? '扩展' : '标准',
-    frame.dlc, frame.remote ? 'RTR' : frame.data.match(/../g)?.join(' ') ?? ''];
+    frame.remote ? '远程请求（RTR）' : '数据帧', frame.dlc, frame.data.match(/../g)?.join(' ') ?? ''];
 }
 
 function renderRows() {
   const frames = visibleRows();
   const rows = frames.slice().reverse().map((frame) => {
     const row = document.createElement('tr');
-    rowValues(frame).forEach((value, index) => {
+    const task = frame.periodic;
+    const [time, ...values] = rowValues(frame);
+    const sequence = task?.total ? `${task.index}/${task.total}` : task?.index ?? '—';
+    [time, sequence, ...values].forEach((value, index) => {
       const cell = row.insertCell();
       cell.textContent = value;
-      if (index === 2) cell.className = frame.direction.toLowerCase();
+      if (index === 1 && task) cell.className = 'period-index';
+      if (index === 3) cell.className = frame.direction.toLowerCase();
     });
     return row;
   });
@@ -105,8 +148,7 @@ async function poll() {
 async function action(path, fields, success) {
   if (pending) return;
   pending = true;
-  const buttons = document.querySelectorAll('form button');
-  buttons.forEach((button) => { button.disabled = true; });
+  updateButtons();
   try {
     await api(path, { method: 'POST', headers: { 'X-Debug-Box': '1' }, body: fields.join(' ') });
     status(success);
@@ -114,7 +156,7 @@ async function action(path, fields, success) {
     status(error.message, 'bad');
   } finally {
     pending = false;
-    buttons.forEach((button) => { button.disabled = false; });
+    updateButtons();
   }
 }
 
@@ -136,19 +178,36 @@ get('config-channel').addEventListener('change', () => {
   }
 });
 
+get('frame-type').addEventListener('change', updateSendForm);
+get('send-mode').addEventListener('change', updateSendForm);
+get('tx-channel').addEventListener('change', updateButtons);
+get('stop-periodic').addEventListener('click', () => {
+  const channel = get('tx-channel').value;
+  action('periodic-stop', [channel], `${channel} 周期发送已停止。`);
+});
+
 get('send').addEventListener('submit', (event) => {
   event.preventDefault();
   const channel = get('tx-channel').value;
   const format = get('format').value;
+  const type = get('frame-type').value;
+  const periodic = get('send-mode').value === 'periodic';
   const id = get('identifier').value.trim().replace(/^0x/i, '');
   const data = get('payload').value.replace(/\s/g, '');
   const idLimit = format === 's' ? 0x7ff : 0x1fffffff;
   if (!/^[\da-f]{1,8}$/i.test(id) || parseInt(id, 16) > idLimit) {
     status(`CAN ID 必须在 0～${idLimit.toString(16).toUpperCase()} 之间。`, 'bad');
-  } else if (!/^(?:[\da-f]{2}){0,8}$/i.test(data)) {
+  } else if (type === 'd' && !/^(?:[\da-f]{2}){0,8}$/i.test(data)) {
     status('数据需要为 0～8 字节，每字节填写两位十六进制数。', 'bad');
   } else {
-    action('send', [channel, format, id, data || '-'], `${channel} 已提交一帧。`);
+    const payload = type === 'r' ? get('request-dlc').value : data || '-';
+    const fields = [channel, format, id, type, payload];
+    if (periodic) {
+      fields.push(get('period-ms').value, get('period-count').value);
+      action('periodic-start', fields, `${channel} 周期任务已启动。`);
+    } else {
+      action('send', fields, `${channel} 已提交一帧。`);
+    }
   }
 });
 
@@ -181,8 +240,8 @@ get('clear').addEventListener('click', async () => {
 get('export').addEventListener('click', () => {
   const frames = visibleRows();
   if (!frames.length) return status('当前通道没有可导出的报文。', 'bad');
-  const csvRows = [['时间', '通道', '方向', 'CAN ID', '格式', 'DLC', '数据（HEX）']];
-  frames.forEach((frame) => csvRows.push(rowValues(frame)));
+  const csvRows = [['时间', '通道', '方向', 'CAN ID', '格式', '类型', 'DLC', '数据（HEX）', '周期序号', '周期总数']];
+  frames.forEach((frame) => csvRows.push([...rowValues(frame), frame.periodic?.index ?? '', frame.periodic?.total || '']));
   const csv = '\ufeff' + csvRows.map((row) => row.join(',')).join('\r\n') + '\r\n';
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
@@ -193,4 +252,5 @@ get('export').addEventListener('click', () => {
 });
 
 renderChannels(channelNames.map((name) => ({ name, rx: 0, tx: 0 })));
+updateSendForm();
 poll();
