@@ -152,12 +152,25 @@
                 <option value="all">全部通道</option>
                 <option>can0</option>
                 <option>can1</option></select
+              ><button type="button" id="diagnostics-only" aria-pressed="false">
+                仅看诊断</button
               ><button type="button" id="pause" aria-pressed="false">
                 暂停</button
               ><button type="button" id="clear">清空</button
               ><button type="button" id="export">导出 CSV</button>
             </div>
           </header>
+          <section
+            class="bus-diagnostics"
+            aria-labelledby="bus-diagnostics-title"
+          >
+            <h3 id="bus-diagnostics-title">总线诊断</h3>
+            <div id="bus-diagnostics" class="diagnostic-channels"></div>
+            <p>
+              出现 ACK 异常时，检查对端是否启用、波特率是否一致，以及 CAN_H /
+              CAN_L 接线和两端终端电阻。
+            </p>
+          </section>
           <div class="table-wrap">
             <table>
               <thead>

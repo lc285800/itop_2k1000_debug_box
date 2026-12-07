@@ -11,6 +11,17 @@ let latestLink = [];
 let pending = false;
 
 const taskStates = { running: '发送中', complete: '已完成', stopped: '已停止', failed: '已中止' };
+const busStates = {
+  'error-active': ['ERROR-ACTIVE', 'good'],
+  'error-warning': ['错误警告', 'warn'],
+  'error-passive': ['错误被动', 'warn'],
+  'bus-off': ['Bus-Off', 'bad'],
+  stopped: ['已停用', ''],
+  sleeping: ['休眠', ''],
+  missing: ['未识别', ''],
+  simulated: ['模拟通道', 'demo'],
+  unknown: ['状态不可用', ''],
+};
 
 function status(text, kind = '') {
   get('notice').textContent = text;
@@ -46,7 +57,31 @@ function renderChannels(links) {
     return card;
   });
   get('channels').replaceChildren(...cards);
+  renderDiagnostics();
   updateButtons();
+}
+
+function renderDiagnostics() {
+  const filter = get('filter').value;
+  const visible = latestLink.filter((link) => filter === 'all' || link.name === filter);
+  get('bus-diagnostics').replaceChildren(...visible.map((link) => {
+    const info = link.diagnostic || {};
+    const [label, level] = busStates[info.state] || busStates.unknown;
+    const channel = document.createElement('div');
+    channel.className = 'diagnostic-channel';
+    channel.innerHTML = '<strong></strong><span class="pill"></span><span class="diagnostic-counts"></span>';
+    channel.querySelector('strong').textContent = link.name;
+    const badge = channel.querySelector('.pill');
+    badge.className = `pill ${level}`;
+    badge.textContent = label;
+    const counts = [
+      `TEC ${info.txErrors ?? '—'}`, `REC ${info.rxErrors ?? '—'}`,
+      `总线错误 ${info.busErrors ?? '—'}`, `Bus-Off ${info.busOffs ?? '—'}`,
+    ];
+    if (link.up && info.errorFrames === false && info.state !== 'simulated') counts.push('错误帧订阅不可用');
+    channel.querySelector('.diagnostic-counts').textContent = counts.join(' · ');
+    return channel;
+  }));
 }
 
 function updateButtons() {
@@ -76,12 +111,39 @@ function updateSendForm() {
 
 function visibleRows() {
   const filter = get('filter').value;
-  return monitor.rows.filter((frame) => filter === 'all' || frame.channel === filter);
+  const diagnosticsOnly = get('diagnostics-only').getAttribute('aria-pressed') === 'true';
+  return monitor.rows.filter((frame) => (filter === 'all' || frame.channel === filter) && (!diagnosticsOnly || frame.error));
+}
+
+function describeError({ classes, controller, protocol, location }) {
+  // SocketCAN error classes and payload flags from linux/can/error.h.
+  const labels = [];
+  if (classes & 0x40) labels.push('Bus-Off');
+  if (classes & 0x100) labels.push('控制器已重启');
+  if (classes & 0x20) labels.push('未收到 ACK');
+  else if ((classes & 0x08) && location === 0x19) labels.push('ACK 槽错误');
+  if (classes & 0x01) labels.push('发送超时');
+  if (classes & 0x10) labels.push('收发器异常');
+  if (classes & 0x04) {
+    if (controller & 0x03) labels.push('控制器缓冲溢出');
+    if (controller & 0x0c) labels.push('错误警告');
+    if (controller & 0x30) labels.push('错误被动');
+    if (controller & 0x40) labels.push('恢复 ERROR-ACTIVE');
+    if (!controller) labels.push('控制器错误');
+  }
+  if (classes & 0x08) {
+    if (protocol & 0x19) labels.push('位错误');
+    if (protocol & 0x02) labels.push('格式错误');
+    if (protocol & 0x04) labels.push('填充错误');
+    if (protocol & 0x20) labels.push('总线过载');
+  }
+  return labels.join(' · ') || ((classes & 0x08) ? '协议错误' : '总线错误');
 }
 
 function rowValues(frame) {
   const date = new Date(frame.ms);
   const time = `${localTime.format(date)}.${String(date.getMilliseconds()).padStart(3, '0')}`;
+  if (frame.error) return [time, frame.channel, 'ERR', '', '', '总线诊断', '', describeError(frame.error)];
   return [time, frame.channel, frame.direction, frame.id, frame.extended ? '扩展' : '标准',
     frame.remote ? '远程请求（RTR）' : '数据帧', frame.dlc, frame.data.match(/../g)?.join(' ') ?? ''];
 }
@@ -93,6 +155,7 @@ function renderRows() {
     const task = frame.periodic;
     const [time, ...values] = rowValues(frame);
     const sequence = task?.total ? `${task.index}/${task.total}` : task?.index ?? '—';
+    if (frame.error) row.classList.add('diagnostic-row');
     [time, sequence, ...values].forEach((value, index) => {
       const cell = row.insertCell();
       cell.textContent = value;
@@ -211,7 +274,16 @@ get('send').addEventListener('submit', (event) => {
   }
 });
 
-get('filter').addEventListener('change', renderRows);
+get('filter').addEventListener('change', () => {
+  renderDiagnostics();
+  renderRows();
+});
+get('diagnostics-only').addEventListener('click', (event) => {
+  const button = event.currentTarget;
+  const pressed = button.getAttribute('aria-pressed') === 'true';
+  button.setAttribute('aria-pressed', String(!pressed));
+  renderRows();
+});
 get('pause').addEventListener('click', () => {
   monitor.paused = !monitor.paused;
   monitor.version += 1;

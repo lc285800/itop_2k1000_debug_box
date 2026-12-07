@@ -9,6 +9,7 @@
   --blue: #5dabff;
   --cyan: #5ce4dc;
   --green: #64dea5;
+  --amber: #ffd089;
   --red: #ff969b;
   font:
     15px/1.45 "Segoe UI",
@@ -290,6 +291,49 @@ button.primary:hover {
 .toolbar select {
   width: auto;
 }
+.toolbar button[aria-pressed="true"] {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: #142844;
+}
+.bus-diagnostics {
+  display: grid;
+  gap: 7px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: #111b2c;
+}
+.bus-diagnostics h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.bus-diagnostics p,
+.diagnostic-counts {
+  color: var(--muted);
+  font-size: 12px;
+}
+.diagnostic-channels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 7px;
+}
+.diagnostic-channel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.diagnostic-channel strong {
+  font-family: Consolas, "SFMono-Regular", monospace;
+}
+.pill.warn,
+.diagnostic-row .err,
+.diagnostic-row td:last-child {
+  color: var(--amber);
+}
 .table-wrap {
   overflow: auto;
   min-height: 150px;
@@ -316,6 +360,7 @@ th {
   background: #101a2b;
   position: sticky;
   top: 0;
+  z-index: 1;
 }
 td:nth-child(5) {
   color: #b3d7ff;

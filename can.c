@@ -1,9 +1,12 @@
 #define _GNU_SOURCE
 #include "can.h"
+#include "can_diag.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/can.h>
+#include <linux/can/error.h>
+#include <linux/can/raw.h>
 #include <net/if.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -18,6 +21,8 @@
 #define MIN_PERIOD_MS 10
 #define MAX_PERIOD_MS 60000
 #define MAX_REPEAT_COUNT 99999
+#define DIAGNOSTICS_INTERVAL_MS 1000
+#define ERROR_LOG_INTERVAL_MS 250
 
 enum periodic_state { PERIOD_IDLE, PERIOD_RUNNING, PERIOD_COMPLETE, PERIOD_STOPPED, PERIOD_FAILED };
 
@@ -40,6 +45,10 @@ struct channel {
     unsigned long long rx;
     unsigned long long tx;
     struct periodic_task periodic;
+    struct can_diagnostics diagnostics;
+    unsigned long long next_diagnostics_ms;
+    unsigned long long next_error_ms;
+    int error_frames;
 };
 
 struct event {
@@ -74,6 +83,7 @@ static void close_channel(struct channel *link)
 {
     if (link->fd >= 0) close(link->fd);
     link->fd = -1;
+    link->error_frames = 0;
 }
 
 static void refresh(struct channel *link)
@@ -81,7 +91,7 @@ static void refresh(struct channel *link)
     struct ifreq request;
     struct sockaddr_can address = {0};
     unsigned index;
-    int fd;
+    int fd, up;
 
     if (demo_mode) return;
     index = if_nametoindex(link->name);
@@ -90,16 +100,23 @@ static void refresh(struct channel *link)
         close_channel(link);
         link->bitrate = 0;
         link->index = index;
+        link->next_diagnostics_ms = 0;
+        link->next_error_ms = 0;
     }
     memset(&request, 0, sizeof(request));
     snprintf(request.ifr_name, sizeof(request.ifr_name), "%s", link->name);
-    link->up = index && ioctl(control_socket, SIOCGIFFLAGS, &request) == 0 && (request.ifr_flags & IFF_UP);
+    up = index && ioctl(control_socket, SIOCGIFFLAGS, &request) == 0 && (request.ifr_flags & IFF_UP);
+    if (up != link->up) link->next_diagnostics_ms = 0;
+    link->up = up;
     if (!link->up) {
         stop_periodic(link);
         close_channel(link);
         return;
     }
     if (link->fd < 0) {
+        can_err_mask_t error_mask = CAN_ERR_TX_TIMEOUT | CAN_ERR_CRTL | CAN_ERR_PROT |
+            CAN_ERR_TRX | CAN_ERR_ACK | CAN_ERR_BUSOFF | CAN_ERR_BUSERROR | CAN_ERR_RESTARTED;
+
         fd = socket(PF_CAN, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, CAN_RAW);
         if (fd < 0) return;
         address.can_family = AF_CAN;
@@ -108,6 +125,8 @@ static void refresh(struct channel *link)
             close(fd);
             return;
         }
+        link->error_frames = setsockopt(fd, SOL_CAN_RAW, CAN_RAW_ERR_FILTER,
+                                        &error_mask, sizeof(error_mask)) == 0;
         link->fd = fd;
     }
 }
@@ -164,7 +183,26 @@ static void record(unsigned index, int tx, const struct can_frame *frame,
     event->channel = index;
     event->tx = tx;
     if (tx) channels[index].tx++;
-    else channels[index].rx++;
+    else if (!(frame->can_id & CAN_ERR_FLAG)) channels[index].rx++;
+}
+
+static void record_received(unsigned index, const struct can_frame *frame)
+{
+    struct channel *link = &channels[index];
+    unsigned long long now;
+
+    if (frame->can_dlc > 8) return;
+    if (frame->can_id & CAN_ERR_FLAG) {
+        now = monotonic_ms();
+        if (frame->can_id & (CAN_ERR_BUSOFF | CAN_ERR_RESTARTED | CAN_ERR_CRTL)) {
+            link->next_diagnostics_ms = 0;
+        } else {
+            /* Keep persistent bus noise from crowding out traffic and state changes. */
+            if (now < link->next_error_ms) return;
+            link->next_error_ms = now + ERROR_LOG_INTERVAL_MS;
+        }
+    }
+    record(index, 0, frame, NULL);
 }
 
 void can_receive(const struct pollfd *fds)
@@ -180,7 +218,7 @@ void can_receive(const struct pollfd *fds)
         if (!(fds[i].revents & POLLIN)) continue;
         for (budget = 0; budget < 128; budget++) {
             if (read(fds[i].fd, &frame, sizeof(frame)) != sizeof(frame)) break;
-            if (frame.can_dlc <= 8) record(i, 0, &frame, NULL);
+            record_received(i, &frame);
         }
     }
 }
@@ -192,6 +230,15 @@ static void print_frame(FILE *out, const struct event *event)
     int remote = !!(frame->can_id & CAN_RTR_FLAG);
     unsigned id = frame->can_id & (extended ? CAN_EFF_MASK : CAN_SFF_MASK);
     unsigned i;
+
+    if (frame->can_id & CAN_ERR_FLAG) {
+        fprintf(out, "{\"ms\":%llu,\"channel\":\"%s\",\"direction\":\"ERR\","
+                "\"error\":{\"classes\":%u,\"controller\":%u,\"protocol\":%u,\"location\":%u}}",
+                event->ms, channels[event->channel].name, frame->can_id & CAN_ERR_MASK,
+                frame->can_dlc > 1 ? frame->data[1] : 0, frame->can_dlc > 2 ? frame->data[2] : 0,
+                frame->can_dlc > 3 ? frame->data[3] : 0);
+        return;
+    }
 
     fprintf(out, "{\"ms\":%llu,\"channel\":\"%s\",\"direction\":\"%s\",\"id\":\"%0*X\","
             "\"extended\":%s,\"remote\":%s,\"dlc\":%u,\"data\":\"",
@@ -218,9 +265,42 @@ static void print_periodic(FILE *out, const struct periodic_task *task)
             task->frame.can_id & CAN_RTR_FLAG ? "true" : "false", task->error ? task->error : "");
 }
 
+static void print_diagnostics(FILE *out, struct channel *link, unsigned long long now)
+{
+    static const char *const states[] = {
+        [CAN_STATE_ERROR_ACTIVE] = "error-active", [CAN_STATE_ERROR_WARNING] = "error-warning",
+        [CAN_STATE_ERROR_PASSIVE] = "error-passive", [CAN_STATE_BUS_OFF] = "bus-off",
+        [CAN_STATE_STOPPED] = "stopped", [CAN_STATE_SLEEPING] = "sleeping"
+    };
+    struct can_diagnostics *diag = &link->diagnostics;
+    const char *state = "unknown";
+
+    if (link->index && now >= link->next_diagnostics_ms) {
+        can_read_diagnostics(link->index, diag);
+        link->next_diagnostics_ms = now + DIAGNOSTICS_INTERVAL_MS;
+    }
+    if (!link->index && !demo_mode) state = "missing";
+    else if (!link->up) state = "stopped";
+    else if (demo_mode) state = "simulated";
+    else if (diag->has_state && diag->state < sizeof(states) / sizeof(states[0])) state = states[diag->state];
+
+    fprintf(out, "{\"state\":\"%s\",\"errorFrames\":%s,\"txErrors\":", state, link->error_frames ? "true" : "false");
+    if (link->index && diag->has_counters) {
+        fprintf(out, "%u,\"rxErrors\":%u", (unsigned)diag->counters.txerr, (unsigned)diag->counters.rxerr);
+    } else {
+        fputs("null,\"rxErrors\":null", out);
+    }
+    if (link->index && diag->has_stats) {
+        fprintf(out, ",\"busErrors\":%u,\"busOffs\":%u}", diag->stats.bus_error, diag->stats.bus_off);
+    } else {
+        fputs(",\"busErrors\":null,\"busOffs\":null}", out);
+    }
+}
+
 void can_status(FILE *out, unsigned long long since, unsigned limit)
 {
     unsigned i;
+    unsigned long long now = monotonic_ms();
     unsigned long long start = since > latest ? latest : since;
     int missed = limit && latest - start > limit;
     if (limit > FRAME_COUNT) limit = FRAME_COUNT;
@@ -237,6 +317,8 @@ void can_status(FILE *out, unsigned long long since, unsigned limit)
                 i ? "," : "", link->name, demo_mode || link->index ? "true" : "false",
                 link->up ? "true" : "false", link->bitrate, link->rx, link->tx);
         print_periodic(out, &link->periodic);
+        fputs(",\"diagnostic\":", out);
+        print_diagnostics(out, link, now);
         fputc('}', out);
     }
     fputs("],\"frames\":[", out);
@@ -437,6 +519,7 @@ const char *can_action(const char *action, char *body)
         if (!demo_mode && ip_link(link->name, "down", NULL)) return "停用失败，请检查运行权限。";
         stop_periodic(link);
         close_channel(link);
+        link->next_diagnostics_ms = 0;
         link->up = 0;
         return NULL;
     }

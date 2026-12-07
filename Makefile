@@ -6,6 +6,6 @@ OUTPUT ?= build/debug-box
 .PHONY: all
 all: $(OUTPUT)
 
-$(OUTPUT): server.c can.c can.h Makefile
+$(OUTPUT): server.c can.c can.h can_diag.c can_diag.h Makefile
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ server.c can.c $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ server.c can.c can_diag.c $(LDLIBS)
