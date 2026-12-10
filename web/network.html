@@ -114,23 +114,13 @@
                     maxlength="15"
                     required
                 /></label>
-                <label
-                  >TCP 端口<input
-                    id="net-check-port"
-                    type="number"
-                    min="1"
-                    max="65535"
-                /></label>
               </div>
               <div class="actions">
-                <button type="submit" id="net-ping" value="ping" disabled>
+                <button type="submit" id="net-ping" disabled>
                   Ping
                 </button>
-                <button type="submit" id="net-probe" value="probe" disabled>
-                  检查端口
-                </button>
               </div>
-              <p class="metrics" id="net-check-result" aria-live="polite"></p>
+              <p class="metrics" id="net-ping-result" aria-live="polite"></p>
               <pre id="net-ping-output" class="network-output" hidden></pre>
             </form>
           </section>

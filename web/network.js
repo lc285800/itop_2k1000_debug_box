@@ -2,7 +2,7 @@
 
 const get = (id) => document.getElementById(id);
 const states = { idle: '未开始', connecting: '连接中', connected: '已连接', listening: '等待连接', ready: 'UDP 已打开' };
-const results = { running: '进行中', connected: '成功', refused: '连接被拒绝', timeout: '超时', failed: '失败', 'no-reply': '无应答' };
+const pingResults = { running: '进行中', connected: '成功', timeout: '超时', failed: '失败', 'no-reply': '无应答' };
 const modes = { 'tcp-client': 'TCP 客户端', 'tcp-server': 'TCP 服务端', udp: 'UDP' };
 const addressModes = { manual: '手动测试', dhcp: 'DHCP 自动获取' };
 const profileResults = {
@@ -43,12 +43,15 @@ function renderStatus() {
     ...(link.speed > 0 ? [`${link.speed} Mbps`] : []),
     `TX ${session.tx} 字节`, `RX ${session.rx} 字节`,
   ].join(' · ') : '';
-  get('net-session-state').textContent = session ? [states[session.state], modes[session.mode],
+  const sessionState = get('net-session-state');
+  const idleWithNotice = session?.state === 'idle' && Boolean(session.notice);
+  const stateLabel = session?.mode === 'tcp-client' && session.state === 'connected'
+    ? 'TCP 连接成功' : states[session?.state];
+  sessionState.textContent = session ? [!idleWithNotice && stateLabel, modes[session.mode],
     session.localPort && `本地端口 ${session.localPort}`, session.peer, session.notice].filter(Boolean).join(' · ') : '';
-  get('net-check-result').textContent = snapshot ? [
-    snapshot.ping.result !== 'idle' && `Ping ${results[snapshot.ping.result]}`,
-    snapshot.probe !== 'idle' && `TCP ${results[snapshot.probe]}`,
-  ].filter(Boolean).join(' · ') : '';
+  sessionState.classList.toggle('bad', idleWithNotice);
+  const pingResult = pingResults[snapshot?.ping.result];
+  get('net-ping-result').textContent = pingResult ? `Ping ${pingResult}` : '';
   const output = get('net-ping-output');
   output.textContent = snapshot?.ping.output ?? '';
   output.hidden = !output.textContent;
@@ -67,13 +70,12 @@ function renderStatus() {
   get('net-manual').disabled = pending || switching;
   get('net-dhcp').disabled = pending || switching;
   get('net-apply').disabled = !connected || !profile?.available || pending || switching || busy || !link.present ||
-    snapshot.ping.result === 'running' || snapshot.probe === 'running';
+    snapshot.ping.result === 'running';
   get('net-start').disabled = !connected || pending || switching || busy || !link.address || !link.up;
   get('net-stop').disabled = !connected || pending || !busy;
   get('net-send').disabled = !connected || pending || !['connected', 'ready'].includes(session?.state) ||
     !!session.pending || !session.peer;
   get('net-ping').disabled = !connected || pending || switching || !link.address || !link.up || snapshot.ping.result === 'running';
-  get('net-probe').disabled = !connected || pending || switching || !link.address || !link.up || snapshot.probe === 'running';
 }
 
 function updateAddressMode() {
@@ -166,7 +168,7 @@ async function poll() {
   }
 }
 
-async function action(path, fields, message) {
+async function action(path, fields, message = '') {
   if (!connected || pending) return;
   pending = true;
   renderStatus();
@@ -194,12 +196,7 @@ get('net-config').addEventListener('submit', (event) => {
 get('net-diagnostics').addEventListener('submit', (event) => {
   event.preventDefault();
   const target = get('net-check-host').value.trim();
-  if (event.submitter?.value === 'probe') {
-    if (!get('net-check-port').value) return notice('请填写要检查的 TCP 端口。', true);
-    action('probe', [target, get('net-check-port').value], '已开始检测 TCP 端口。');
-  } else {
-    action('ping', [target], '已开始 Ping。');
-  }
+  action('ping', [target], '已开始 Ping。');
 });
 get('net-mode').addEventListener('change', updateMode);
 get('net-session').addEventListener('submit', (event) => {
@@ -207,7 +204,7 @@ get('net-session').addEventListener('submit', (event) => {
   const mode = get('net-mode').value;
   const peer = mode === 'tcp-server' ? '' : get('net-peer').value.trim();
   if (peer && !get('net-peer-port').value) return notice('请填写对端端口。', true);
-  action('start', [mode, peer || '-', peer ? get('net-peer-port').value : '0', mode === 'tcp-client' ? '0' : get('net-local').value], '已启动测试会话。');
+  action('start', [mode, peer || '-', peer ? get('net-peer-port').value : '0', mode === 'tcp-client' ? '0' : get('net-local').value]);
 });
 get('net-stop').addEventListener('click', () => action('stop', ['eth1'], '已关闭本次测试会话。'));
 get('net-send-form').addEventListener('submit', (event) => {

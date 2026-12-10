@@ -4,7 +4,7 @@
 #include <poll.h>
 #include <stdio.h>
 
-#define NET_POLL_COUNT 4
+#define NET_POLL_COUNT 3
 
 void net_init(int demo);
 int net_timeout(void);

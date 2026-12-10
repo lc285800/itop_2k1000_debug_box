@@ -225,9 +225,12 @@ a:focus-visible {
 .network-mode-help.bad {
   color: var(--red);
 }
-#net-check-result,
+#net-ping-result,
 #net-session-state {
   margin-top: 9px;
+}
+#net-session-state.bad {
+  color: var(--red);
 }
 .network-output {
   max-height: 125px;

@@ -150,7 +150,7 @@ static void serve(int fd)
                    !strcmp(path, "/api/serial/send") || !strcmp(path, "/api/serial/rx-idle") ||
                    !strcmp(path, "/api/serial/periodic-start") || !strcmp(path, "/api/serial/periodic-stop")) {
             message = serial_action(path + strlen("/api/serial/"), body);
-        } else if (!strcmp(path, "/api/net/configure") || !strcmp(path, "/api/net/dhcp") || !strcmp(path, "/api/net/ping") || !strcmp(path, "/api/net/probe") ||
+        } else if (!strcmp(path, "/api/net/configure") || !strcmp(path, "/api/net/dhcp") || !strcmp(path, "/api/net/ping") ||
                    !strcmp(path, "/api/net/start") || !strcmp(path, "/api/net/stop") || !strcmp(path, "/api/net/send")) {
             message = net_action(path + strlen("/api/net/"), body);
         } else if (!strcmp(path, "/api/box/test")) {

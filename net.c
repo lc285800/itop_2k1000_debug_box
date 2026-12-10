@@ -21,7 +21,7 @@
 #define CONNECT_TIMEOUT 4000
 
 enum protocol { IDLE, TCP_CLIENT, TCP_SERVER, UDP };
-enum poll_slot { LISTENER, CONNECTION, PROBE, PING };
+enum poll_slot { LISTENER, CONNECTION, PING };
 
 struct interface {
     struct in_addr address;
@@ -55,12 +55,6 @@ static struct {
     size_t offset;
     const char *notice;
 } session = {.listener = -1, .fd = -1};
-
-static struct {
-    int fd;
-    unsigned long long deadline;
-    const char *result;
-} probe = {.fd = -1, .result = "idle"};
 
 static struct {
     int fd;
@@ -222,7 +216,7 @@ static int launch_profile(const char *action, const char *address)
 
 static const char *switch_profile(const char *mode, const char *address)
 {
-    if (session.mode || probe.fd >= 0 || ping_job.pid) return "请先结束正在运行的网络测试。";
+    if (session.mode || ping_job.pid) return "请先结束正在运行的网络测试。";
     if (!profile.available) return "板端 NetworkManager 配置工具不可用。";
     if (profile.switching) return "eth1 正在切换地址，请稍候。";
     if (!launch_profile(mode, address)) return "无法启动 eth1 地址配置。";
@@ -293,12 +287,12 @@ static void stop_session(void)
     session.notice = NULL;
 }
 
-static const char *connection_result(int error)
+static const char *connection_failure(int error)
 {
-    if (error == 0) return "connected";
-    if (error == ECONNREFUSED) return "refused";
-    if (error == ETIMEDOUT) return "timeout";
-    return "failed";
+    if (error == ECONNREFUSED) return "TCP 对端拒绝连接。";
+    if (error == ETIMEDOUT) return "TCP 连接超时。";
+    if (error == ENETUNREACH || error == EHOSTUNREACH) return "TCP 对端不可达。";
+    return "TCP 连接失败。";
 }
 
 static const char *start_session(const char *kind, const char *target, const char *peer_port, const char *local_port)
@@ -325,8 +319,9 @@ static const char *start_session(const char *kind, const char *target, const cha
     if (fd < 0) return "无法绑定测试口，请检查 eth1 的地址和端口占用。";
     if (mode == TCP_CLIENT && connect(fd, (struct sockaddr *)&remote, sizeof(remote)) < 0) {
         if (errno != EINPROGRESS) {
+            session.notice = connection_failure(errno);
             close(fd);
-            return "TCP 无法连接对端，请检查链路或运行端口检测。";
+            return NULL;
         }
         pending = 1;
     }
@@ -426,30 +421,6 @@ static void write_data(void)
     if (session.offset == session.size || session.mode == UDP) session.size = session.offset = 0;
 }
 
-static const char *start_probe(const char *target, const char *port)
-{
-    struct sockaddr_in remote = {.sin_family = AF_INET};
-    unsigned dst;
-    int fd;
-    if (probe.fd >= 0) return "TCP 端口检测正在运行。";
-    if (!ipv4(target, &remote.sin_addr) || !number(port, 1, 65535, &dst)) return "请输入有效目标和端口。";
-    fd = bound_socket(SOCK_STREAM, 0);
-    if (fd < 0) return "无法绑定 eth1，请检查测试口地址。";
-    remote.sin_port = htons(dst);
-    if (connect(fd, (struct sockaddr *)&remote, sizeof(remote)) == 0) {
-        probe.result = "connected";
-        close(fd);
-    } else if (errno == EINPROGRESS) {
-        probe.fd = fd;
-        probe.result = "running";
-        probe.deadline = milliseconds(CLOCK_MONOTONIC) + CONNECT_TIMEOUT;
-    } else {
-        probe.result = connection_result(errno);
-        close(fd);
-    }
-    return NULL;
-}
-
 static const char *start_ping(const char *target)
 {
     struct interface link;
@@ -525,12 +496,6 @@ int net_timeout(void)
         disconnect();
     }
     if (session.deadline) delay = delay_until(delay, session.deadline, now);
-    if (probe.fd >= 0 && probe.deadline <= now) {
-        close(probe.fd);
-        probe.fd = -1;
-        probe.result = "timeout";
-    }
-    if (probe.fd >= 0) delay = delay_until(delay, probe.deadline, now);
     if (ping_job.pid) {
         int status;
         pid_t child = waitpid(ping_job.pid, &status, WNOHANG);
@@ -558,8 +523,6 @@ void net_pollfds(struct pollfd *fds)
     fds[LISTENER].events = POLLIN;
     fds[CONNECTION].fd = session.fd;
     fds[CONNECTION].events = POLLIN | (session.deadline || session.size ? POLLOUT : 0);
-    fds[PROBE].fd = probe.fd;
-    fds[PROBE].events = POLLOUT;
     fds[PING].fd = ping_job.fd;
     fds[PING].events = POLLIN;
 }
@@ -575,16 +538,11 @@ void net_process(const struct pollfd *fds)
 {
     short events = fds[CONNECTION].revents;
     if (fds[PING].revents) read_ping();
-    if (fds[PROBE].revents) {
-        probe.result = connection_result(socket_error(probe.fd));
-        close(probe.fd);
-        probe.fd = -1;
-    }
     if (events && session.deadline) {
         int error = socket_error(session.fd);
         session.deadline = 0;
         if (error) {
-            session.notice = error == ECONNREFUSED ? "TCP 对端拒绝连接。" : "TCP 连接失败。";
+            session.notice = connection_failure(error);
             disconnect();
         }
     }
@@ -672,7 +630,7 @@ void net_status(FILE *out, unsigned long long since, unsigned limit)
     print_peer(out, session.destination.sin_port ? &session.destination : &session.peer);
     fputs(",\"notice\":", out);
     json_text(out, session.notice ? session.notice : "");
-    fprintf(out, "},\"probe\":\"%s\",\"ping\":{\"result\":\"%s\",\"output\":", probe.result, ping_job.result);
+    fprintf(out, "},\"ping\":{\"result\":\"%s\",\"output\":", ping_job.result);
     json_text(out, ping_job.output);
     fprintf(out, "},\"profile\":{\"available\":%s,\"mode\":\"%s\",\"target\":\"%s\",\"result\":\"%s\","
                  "\"manualAddress\":\"%s\",\"manualPrefix\":%u},\"events\":[",
@@ -704,9 +662,8 @@ const char *net_action(const char *action, char *body)
     if (count == 4 && strtok_r(NULL, " ", &save)) return "参数无效。";
     if (!strcmp(action, "configure") && count == 2) return configure(words[0], words[1]);
     if (!strcmp(action, "dhcp") && count == 1 && !strcmp(words[0], DEVICE)) return switch_profile("dhcp", NULL);
-    if (profile.switching && (!strcmp(action, "start") || !strcmp(action, "ping") || !strcmp(action, "probe"))) return "eth1 正在切换地址，请稍候。";
+    if (profile.switching && (!strcmp(action, "start") || !strcmp(action, "ping"))) return "eth1 正在切换地址，请稍候。";
     if (!strcmp(action, "ping") && count == 1) return start_ping(words[0]);
-    if (!strcmp(action, "probe") && count == 2) return start_probe(words[0], words[1]);
     if (!strcmp(action, "start") && count == 4) return start_session(words[0], words[1], words[2], words[3]);
     if (!strcmp(action, "send") && count == 1) return send_data(words[0]);
     if (!strcmp(action, "stop") && count == 1 && !strcmp(words[0], DEVICE)) { stop_session(); return NULL; }
@@ -716,7 +673,6 @@ const char *net_action(const char *action, char *body)
 static void cleanup(void)
 {
     stop_session();
-    if (probe.fd >= 0) close(probe.fd);
     if (ping_job.fd >= 0) close(ping_job.fd);
     if (ping_job.pid) {
         kill(ping_job.pid, SIGKILL);
