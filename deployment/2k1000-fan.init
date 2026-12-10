@@ -1,0 +1,59 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          2k1000-fan
+# Required-Start:    $local_fs
+# Required-Stop:     $local_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Start the iTOP 2K1000 CPU fan at full output
+### END INIT INFO
+
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+PWM_DEVICE=/sys/devices/platform/soc/1fe02020.pwm/pwm
+PERIOD_NS=40000
+# The BSP writes duty_cycle into the low-pulse buffer. One 125 MHz tick
+# keeps the output high for 99.98% of the cycle without a zero-width pulse.
+LOW_NS=8
+
+fail() {
+    echo "2k1000-fan: $*" >&2
+    exit 1
+}
+
+status() {
+    [ "$(cat "$pwm/enable" 2>/dev/null)" = 1 ] &&
+        [ "$(cat "$pwm/period" 2>/dev/null)" = "$PERIOD_NS" ] &&
+        [ "$(cat "$pwm/duty_cycle" 2>/dev/null)" = "$LOW_NS" ]
+}
+
+case "$1" in
+    stop) exit 0 ;; # Leave cooling on through shutdown and service restarts.
+    start|restart|force-reload|status) ;;
+    *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 2 ;;
+esac
+
+model=$(tr -d '\000' </proc/device-tree/model 2>/dev/null) || fail "board model unavailable"
+[ "$model" = loongson,LS2k1000-EVP ] || fail "unsupported board model"
+set -- "$1" "$PWM_DEVICE"/pwmchip*
+[ "$#" -eq 2 ] && [ -d "$2" ] || fail "PWM2 controller unavailable"
+chip=$2
+pwm=$chip/pwm0
+
+if [ "$1" = status ]; then
+    status || exit 3
+    echo "PWM2 enabled, fan drive 99.98%"
+    exit 0
+fi
+
+exec 9>/run/lock/2k1000-fan.lock || fail "cannot open lock"
+flock -x 9 || fail "cannot lock PWM2"
+status && exit 0
+[ ! -e "$pwm" ] || fail "PWM2 is already configured by another process"
+printf 0 >"$chip/export" || fail "cannot export PWM2"
+if ! { printf '%s' "$PERIOD_NS" >"$pwm/period" &&
+       printf '%s' "$LOW_NS" >"$pwm/duty_cycle" &&
+       printf 1 >"$pwm/enable"; }; then
+    printf 0 >"$chip/unexport"
+    fail "cannot configure PWM2"
+fi
+status || fail "PWM2 configuration check failed"

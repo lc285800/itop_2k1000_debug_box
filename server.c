@@ -1,5 +1,9 @@
 #define _GNU_SOURCE
 #include "can.h"
+#include "serial.h"
+#include "net.h"
+#include "wifi.h"
+#include "box_status.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -11,10 +15,17 @@
 #include <unistd.h>
 
 #define MAX_REQUEST 4096
-#define MAX_BODY 100
+#define MAX_BODY 1100
 
 static char host_header[32];
 static char localhost_header[32];
+static volatile sig_atomic_t stopping;
+
+static void request_shutdown(int signal_number)
+{
+    (void)signal_number;
+    stopping = 1;
+}
 
 static void headers(FILE *out, int code, const char *reason, const char *type)
 {
@@ -113,6 +124,10 @@ static void serve(int fd)
     char *path = NULL, *body = NULL;
     int post = 0, result;
     FILE *out;
+    const char *message;
+    static const char can_status_path[] = "/api/can/status?since=";
+    static const char serial_status_path[] = "/api/serial/status?since=";
+    static const char net_status_path[] = "/api/net/status?since=";
 
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
@@ -127,28 +142,75 @@ static void serve(int fd)
         error(out, 405, "Method Not Allowed", "不支持该请求方式。");
     } else if (result != 200) {
         error(out, 400, "Bad Request", "请求格式无效。");
-    } else if (post && (!strcmp(path, "/api/can/up") || !strcmp(path, "/api/can/down") ||
-                       !strcmp(path, "/api/can/send") || !strcmp(path, "/api/can/periodic-start") ||
-                       !strcmp(path, "/api/can/periodic-stop"))) {
-        const char *message = can_action(path + strlen("/api/can/"), body);
+    } else if (post) {
+        if (!strcmp(path, "/api/can/up") || !strcmp(path, "/api/can/down") || !strcmp(path, "/api/can/send") ||
+            !strcmp(path, "/api/can/periodic-start") || !strcmp(path, "/api/can/periodic-stop")) {
+            message = can_action(path + strlen("/api/can/"), body);
+        } else if (!strcmp(path, "/api/serial/open") || !strcmp(path, "/api/serial/close") ||
+                   !strcmp(path, "/api/serial/send") || !strcmp(path, "/api/serial/rx-idle") ||
+                   !strcmp(path, "/api/serial/periodic-start") || !strcmp(path, "/api/serial/periodic-stop")) {
+            message = serial_action(path + strlen("/api/serial/"), body);
+        } else if (!strcmp(path, "/api/net/configure") || !strcmp(path, "/api/net/dhcp") || !strcmp(path, "/api/net/ping") || !strcmp(path, "/api/net/probe") ||
+                   !strcmp(path, "/api/net/start") || !strcmp(path, "/api/net/stop") || !strcmp(path, "/api/net/send")) {
+            message = net_action(path + strlen("/api/net/"), body);
+        } else if (!strcmp(path, "/api/box/test")) {
+            message = box_status_test(body);
+        } else if (!strcmp(path, "/api/wifi/scan") || !strcmp(path, "/api/wifi/connect")) {
+            message = wifi_action(path + strlen("/api/wifi/"), body);
+        } else {
+            error(out, 404, "Not Found", "接口不存在。");
+            fclose(out);
+            return;
+        }
         if (message) error(out, 400, "Bad Request", message);
         else {
             headers(out, 200, "OK", "application/json; charset=utf-8");
             fputs("{\"ok\":true}", out);
         }
-    } else if (!post && strncmp(path, "/api/can/status?since=", 22) == 0) {
+    } else if (!strncmp(path, can_status_path, sizeof(can_status_path) - 1) ||
+               !strncmp(path, serial_status_path, sizeof(serial_status_path) - 1) ||
+               !strncmp(path, net_status_path, sizeof(net_status_path) - 1)) {
+        int is_serial = !strncmp(path, serial_status_path, sizeof(serial_status_path) - 1);
+        int is_net = !strncmp(path, net_status_path, sizeof(net_status_path) - 1);
+        size_t prefix_size = is_serial ? sizeof(serial_status_path) : is_net ? sizeof(net_status_path) : sizeof(can_status_path);
+        const char *cursor = path + prefix_size - 1;
         char *end;
-        unsigned long long since = strtoull(path + 22, &end, 10);
+        unsigned long long since = strtoull(cursor, &end, 10);
         unsigned long limit = 0;
         if (strncmp(end, "&limit=", 7) == 0) limit = strtoul(end + 7, NULL, 10);
         headers(out, 200, "OK", "application/json; charset=utf-8");
-        can_status(out, since, limit > 512 ? 512 : (unsigned)limit);
+        if (limit > 512) limit = 512;
+        if (is_serial) serial_status(out, since, limit);
+        else if (is_net) net_status(out, since, limit);
+        else can_status(out, since, limit);
+    } else if (!strcmp(path, "/api/box/status")) {
+        headers(out, 200, "OK", "application/json; charset=utf-8");
+        box_status_read(out);
+    } else if (!strcmp(path, "/api/wifi/status")) {
+        headers(out, 200, "OK", "application/json; charset=utf-8");
+        wifi_status(out);
     } else if (!post && !strcmp(path, "/")) {
         static_file(out, "web/index.html", "text/html; charset=utf-8");
     } else if (!post && !strcmp(path, "/style.css")) {
         static_file(out, "web/style.css", "text/css; charset=utf-8");
     } else if (!post && !strcmp(path, "/app.js")) {
         static_file(out, "web/app.js", "text/javascript; charset=utf-8");
+    } else if (!strcmp(path, "/serial")) {
+        static_file(out, "web/serial.html", "text/html; charset=utf-8");
+    } else if (!strcmp(path, "/serial.js")) {
+        static_file(out, "web/serial.js", "text/javascript; charset=utf-8");
+    } else if (!strcmp(path, "/wifi")) {
+        static_file(out, "web/wifi.html", "text/html; charset=utf-8");
+    } else if (!strcmp(path, "/wifi.js")) {
+        static_file(out, "web/wifi.js", "text/javascript; charset=utf-8");
+    } else if (!strcmp(path, "/network")) {
+        static_file(out, "web/network.html", "text/html; charset=utf-8");
+    } else if (!strcmp(path, "/network.js")) {
+        static_file(out, "web/network.js", "text/javascript; charset=utf-8");
+    } else if (!strcmp(path, "/box")) {
+        static_file(out, "web/box.html", "text/html; charset=utf-8");
+    } else if (!strcmp(path, "/box.js")) {
+        static_file(out, "web/box.js", "text/javascript; charset=utf-8");
     } else {
         error(out, 404, "Not Found", "页面或接口不存在。");
     }
@@ -158,7 +220,9 @@ static void serve(int fd)
 int main(int argc, char **argv)
 {
     struct sockaddr_in address = {.sin_family = AF_INET};
-    struct pollfd fds[1 + CAN_CHANNEL_COUNT] = {{.events = POLLIN}};
+    struct pollfd fds[1 + CAN_CHANNEL_COUNT + NET_POLL_COUNT] = {{.events = POLLIN}};
+    struct pollfd *net_fds = fds + 1 + CAN_CHANNEL_COUNT;
+    struct sigaction shutdown_action = {.sa_handler = request_shutdown};
     const char *bind_ip = "127.0.0.1";
     unsigned long port = 8080;
     int fd, client, i, demo = 0, reuse = 1;
@@ -193,23 +257,47 @@ int main(int argc, char **argv)
         return 1;
     }
     signal(SIGPIPE, SIG_IGN);
+    sigemptyset(&shutdown_action.sa_mask);
+    sigaction(SIGINT, &shutdown_action, NULL);
+    sigaction(SIGTERM, &shutdown_action, NULL);
     can_init(demo);
-    fprintf(stderr, "CAN debug box: http://%s/ (%s)\n", host_header, demo ? "demo" : "SocketCAN");
+    net_init(demo);
+    if (wifi_init(demo) != 0) {
+        fputs("Cannot start the Wi-Fi worker.\n", stderr);
+        close(fd);
+        return 1;
+    }
+    if (box_status_init(demo) != 0) {
+        fputs("Cannot start the hardware-test worker.\n", stderr);
+        close(fd);
+        return 1;
+    }
+    if (serial_init(demo) != 0) {
+        fputs("Cannot start the serial worker.\n", stderr);
+        close(fd);
+        return 1;
+    }
+    fprintf(stderr, "Peripheral debug box: http://%s/ (%s)\n", host_header, demo ? "demo" : "board");
     fds[0].fd = fd;
-    for (;;) {
+    while (!stopping) {
         int timeout = can_periodic_timeout();
+        int net_wait = net_timeout();
+        if (net_wait >= 0 && (timeout < 0 || net_wait < timeout)) timeout = net_wait;
+        if (timeout < 0 || timeout > 1000) timeout = 1000;
         can_pollfds(fds + 1);
-        if (poll(fds, 1 + CAN_CHANNEL_COUNT, timeout) < 0) {
+        net_pollfds(net_fds);
+        if (poll(fds, sizeof(fds) / sizeof(fds[0]), timeout) < 0) {
             if (errno == EINTR) continue;
             perror("poll");
             break;
         }
         can_receive(fds + 1);
+        net_process(net_fds);
         if (fds[0].revents & POLLIN) {
             client = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
             if (client >= 0) serve(client);
         }
     }
     close(fd);
-    return 1;
+    return stopping ? 0 : 1;
 }

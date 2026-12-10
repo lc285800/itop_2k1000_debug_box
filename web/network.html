@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>以太网调试 · 2K1000 外设调试盒</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/network.js" defer></script>
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">⌁</span>
+          <div><strong>外设调试盒</strong><small>LOONGSON 2K1000</small></div>
+        </div>
+        <nav aria-label="外设">
+          <a href="/">CAN 调试</a>
+          <a href="/serial#232">RS-232 串口</a>
+          <a href="/serial#485">RS-485 串口</a>
+          <a href="/network" aria-current="page">以太网调试</a>
+          <a href="/box">盒子状态</a>
+          <a href="/wifi">Wi-Fi 设置</a>
+        </nav>
+      </aside>
+      <main>
+        <header class="top">
+          <h1>以太网调试</h1>
+          <span class="pill" id="net-connection">连接中</span>
+        </header>
+        <section class="channel serial-summary" aria-label="测试网口状态">
+          <div class="channel-head">
+            <strong>eth1</strong><span id="net-link" class="pill">读取中</span>
+          </div>
+          <div id="net-metrics" class="metrics"></div>
+        </section>
+        <div class="controls">
+          <section class="panel">
+            <div class="network-config-heading">
+              <h2>eth1 地址配置</h2>
+              <span id="net-profile-state" class="pill">读取中</span>
+            </div>
+            <form id="net-config">
+              <fieldset class="network-mode-selector">
+                <legend>选择地址模式</legend>
+                <label class="network-mode">
+                  <input
+                    type="radio"
+                    name="net-address-mode"
+                    id="net-manual"
+                    value="manual"
+                    checked
+                  />
+                  <span
+                    ><strong>手动测试</strong
+                    ><small>直连 PC 或被测设备</small></span
+                  >
+                </label>
+                <label class="network-mode">
+                  <input
+                    type="radio"
+                    name="net-address-mode"
+                    id="net-dhcp"
+                    value="dhcp"
+                  />
+                  <span
+                    ><strong>DHCP 自动获取</strong
+                    ><small>接有 DHCP 的路由器或网络</small></span
+                  >
+                </label>
+              </fieldset>
+              <div class="fields" id="net-manual-fields">
+                <label
+                  >IPv4 地址<input
+                    id="net-address"
+                    placeholder="192.168.3.140"
+                    maxlength="15"
+                    required
+                /></label>
+                <label
+                  >前缀长度<input
+                    id="net-prefix"
+                    type="number"
+                    min="1"
+                    max="32"
+                    value="24"
+                    required
+                /></label>
+              </div>
+              <p id="net-mode-help" class="network-mode-help">
+                填写与被测设备同网段的地址。
+              </p>
+              <div class="actions">
+                <button type="submit" id="net-apply" class="primary" disabled>
+                  应用手动配置
+                </button>
+              </div>
+              <p
+                id="net-profile-result"
+                class="network-mode-help"
+                role="status"
+                hidden
+              ></p>
+            </form>
+          </section>
+          <section class="panel">
+            <h2>连通性</h2>
+            <form id="net-diagnostics">
+              <div class="fields">
+                <label
+                  >对端 IPv4<input
+                    id="net-check-host"
+                    placeholder="192.168.3.100"
+                    maxlength="15"
+                    required
+                /></label>
+                <label
+                  >TCP 端口<input
+                    id="net-check-port"
+                    type="number"
+                    min="1"
+                    max="65535"
+                /></label>
+              </div>
+              <div class="actions">
+                <button type="submit" id="net-ping" value="ping" disabled>
+                  Ping
+                </button>
+                <button type="submit" id="net-probe" value="probe" disabled>
+                  检查端口
+                </button>
+              </div>
+              <p class="metrics" id="net-check-result" aria-live="polite"></p>
+              <pre id="net-ping-output" class="network-output" hidden></pre>
+            </form>
+          </section>
+          <section class="panel">
+            <h2>TCP／UDP 测试会话</h2>
+            <form id="net-session">
+              <div class="fields">
+                <label
+                  >方式<select id="net-mode">
+                    <option value="tcp-client">TCP 客户端</option>
+                    <option value="tcp-server">TCP 服务端</option>
+                    <option value="udp">UDP</option>
+                  </select></label
+                >
+                <label id="net-local-field" hidden
+                  >本地监听端口<input
+                    id="net-local"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    value="9000"
+                    disabled
+                /></label>
+                <label id="net-peer-field"
+                  >对端 IPv4<input
+                    id="net-peer"
+                    placeholder="192.168.3.100"
+                    maxlength="15"
+                    required
+                /></label>
+                <label id="net-peer-port-field"
+                  >对端端口<input
+                    id="net-peer-port"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    value="9000"
+                    required
+                /></label>
+              </div>
+              <div class="actions">
+                <button id="net-start" class="primary" type="submit" disabled>
+                  开始测试
+                </button>
+                <button id="net-stop" type="button" disabled>停止测试</button>
+              </div>
+              <p id="net-session-state" class="metrics" aria-live="polite"></p>
+            </form>
+          </section>
+          <section class="panel">
+            <h2>发送数据</h2>
+            <form id="net-send-form">
+              <label
+                >输入格式<select id="net-format">
+                  <option value="text">文本（UTF-8）</option>
+                  <option value="hex">HEX</option>
+                </select></label
+              >
+              <label class="payload"
+                >数据<textarea
+                  id="net-input"
+                  class="network-input"
+                  rows="3"
+                  maxlength="2048"
+                  spellcheck="false"
+                  required
+                ></textarea>
+              </label>
+              <div class="actions">
+                <button id="net-send" type="submit" class="primary" disabled>
+                  发送
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+        <p id="net-notice" class="notice" role="status"></p>
+        <section class="panel monitor" aria-labelledby="net-monitor-title">
+          <header>
+            <h2 id="net-monitor-title">收发日志</h2>
+            <div class="toolbar">
+              <select id="net-display" aria-label="数据显示格式">
+                <option value="text">文本</option>
+                <option value="hex">HEX</option>
+              </select>
+              <button id="net-clear" type="button">清空</button>
+            </div>
+          </header>
+          <div class="table-wrap" id="net-log">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">时间</th>
+                  <th scope="col">方向</th>
+                  <th scope="col">对端</th>
+                  <th scope="col">字节数</th>
+                  <th scope="col">数据</th>
+                </tr>
+              </thead>
+              <tbody id="net-events"></tbody>
+            </table>
+            <p id="net-empty" class="log-empty">等待数据…</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

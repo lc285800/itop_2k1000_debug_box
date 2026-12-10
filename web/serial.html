@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>串口调试 · 2K1000 外设调试盒</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/serial.js" defer></script>
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">⌁</span>
+          <div><strong>外设调试盒</strong><small>LOONGSON 2K1000</small></div>
+        </div>
+        <nav aria-label="外设">
+          <a href="/">CAN 调试</a>
+          <a href="/serial#232" id="nav-232">RS-232 串口</a>
+          <a href="/serial#485" id="nav-485">RS-485 串口</a>
+          <a href="/network">以太网调试</a>
+          <a href="/box">盒子状态</a>
+          <a href="/wifi">Wi-Fi 设置</a>
+        </nav>
+      </aside>
+      <main>
+        <header class="top">
+          <h1 id="serial-title">串口调试</h1>
+          <span class="pill" id="serial-connection">连接中</span>
+        </header>
+        <section class="channel serial-summary" aria-label="串口状态">
+          <div class="channel-head">
+            <strong id="serial-device"></strong>
+            <span id="serial-state" class="pill">已关闭</span>
+          </div>
+          <div id="serial-metrics" class="metrics"></div>
+        </section>
+        <div class="controls">
+          <section class="panel">
+            <h2>串口配置</h2>
+            <form id="serial-configure">
+              <div class="fields">
+                <label
+                  >波特率<select id="serial-baud">
+                    <option>1200</option>
+                    <option>2400</option>
+                    <option>4800</option>
+                    <option>9600</option>
+                    <option>19200</option>
+                    <option>38400</option>
+                    <option>57600</option>
+                    <option>115200</option>
+                    <option>230400</option>
+                    <option>460800</option>
+                  </select></label
+                >
+                <label
+                  >数据位<select id="serial-bits">
+                    <option selected>8</option>
+                    <option>7</option>
+                  </select></label
+                >
+                <label
+                  >校验<select id="serial-parity">
+                    <option value="N">无</option>
+                    <option value="E">偶校验</option>
+                    <option value="O">奇校验</option>
+                  </select></label
+                >
+                <label
+                  >停止位<select id="serial-stop-bits">
+                    <option>1</option>
+                    <option>2</option>
+                  </select></label
+                >
+              </div>
+              <div class="actions">
+                <button id="serial-open" type="submit" class="primary" disabled>
+                  打开串口
+                </button>
+                <button id="serial-close" type="button" disabled>
+                  关闭串口
+                </button>
+              </div>
+            </form>
+            <details class="payload">
+              <summary>接收分组设置</summary>
+              <form id="serial-rx-settings" class="payload">
+                <div class="fields">
+                  <label>分组方式
+                    <select id="serial-rx-mode">
+                      <option value="auto">自动</option>
+                      <option value="manual">手动空闲间隔</option>
+                      <option value="raw">按驱动读取</option>
+                    </select>
+                  </label>
+                  <label id="serial-rx-idle-field" hidden>空闲间隔（ms）
+                    <input id="serial-rx-idle" type="number" min="1" max="2000" value="20" disabled />
+                  </label>
+                </div>
+                <div class="actions">
+                  <button id="serial-rx-apply" type="submit" disabled>应用</button>
+                </div>
+              </form>
+            </details>
+          </section>
+          <section class="panel">
+            <h2>发送数据</h2>
+            <form id="serial-send-form">
+              <div class="fields">
+                <label
+                  >输入格式<select id="serial-input-format">
+                    <option value="text">文本（UTF-8）</option>
+                    <option value="hex">HEX</option>
+                  </select></label
+                >
+                <label
+                  >追加行尾<select id="serial-ending">
+                    <option value="">无</option>
+                    <option value="lf">LF</option>
+                    <option value="cr">CR</option>
+                    <option value="crlf">CRLF</option>
+                  </select></label
+                >
+              </div>
+              <label class="payload"
+                >数据<textarea
+                  id="serial-input"
+                  rows="3"
+                  maxlength="2048"
+                  spellcheck="false"
+                ></textarea>
+              </label>
+              <div class="fields payload">
+                <label
+                  >发送方式<select id="serial-mode">
+                    <option value="single">单次</option>
+                    <option value="periodic">周期</option>
+                  </select></label
+                >
+              </div>
+              <div class="fields payload" id="serial-period-fields" hidden>
+                <label
+                  >周期（ms）<input
+                    id="serial-period"
+                    type="number"
+                    min="10"
+                    max="60000"
+                    value="1000"
+                    disabled
+                /></label>
+                <label
+                  >次数（0 为持续）<input
+                    id="serial-count"
+                    type="number"
+                    min="0"
+                    max="99999"
+                    value="10"
+                    disabled
+                /></label>
+              </div>
+              <div class="actions">
+                <button id="serial-send" type="submit" class="primary" disabled>
+                  发送
+                </button>
+                <button id="serial-stop-periodic" type="button" disabled>
+                  停止周期发送
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+        <p id="serial-notice" class="notice" role="status"></p>
+        <section class="panel monitor" aria-labelledby="serial-monitor-title">
+          <header>
+            <h2 id="serial-monitor-title">串口监视</h2>
+            <div class="toolbar">
+              <select id="serial-view" aria-label="接收显示方式">
+                <option value="log">收发日志</option>
+                <option value="stream">连续接收</option>
+              </select>
+              <select id="serial-display" aria-label="数据显示格式">
+                <option value="text">文本</option>
+                <option value="hex">HEX</option>
+              </select>
+              <button id="serial-pause" type="button" aria-pressed="false">
+                暂停
+              </button>
+              <button id="serial-clear" type="button">清空</button>
+              <button id="serial-export" type="button">导出 CSV</button>
+            </div>
+          </header>
+          <div class="table-wrap" id="serial-log">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">时间</th>
+                  <th scope="col">周期序号</th>
+                  <th scope="col">方向</th>
+                  <th scope="col">字节数</th>
+                  <th scope="col">数据</th>
+                </tr>
+              </thead>
+              <tbody id="serial-events"></tbody>
+            </table>
+          </div>
+          <pre id="serial-stream" class="serial-stream" aria-label="连续接收数据" hidden></pre>
+          <p id="serial-empty" class="log-empty">等待数据…</p>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

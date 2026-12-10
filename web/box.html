@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>盒子状态 · 2K1000 外设调试盒</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/box.js" defer></script>
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">⌁</span>
+          <div><strong>外设调试盒</strong><small>LOONGSON 2K1000</small></div>
+        </div>
+        <nav aria-label="外设">
+          <a href="/">CAN 调试</a>
+          <a href="/serial#232">RS-232 串口</a>
+          <a href="/serial#485">RS-485 串口</a>
+          <a href="/network">以太网调试</a>
+          <a href="/box" aria-current="page">盒子状态</a>
+          <a href="/wifi">Wi-Fi 设置</a>
+        </nav>
+      </aside>
+      <main>
+        <header class="top">
+          <h1>盒子状态</h1>
+          <span class="pill" id="box-connection">连接中</span>
+        </header>
+        <div class="controls">
+          <section class="panel">
+            <h2>CPU 温度</h2>
+            <p class="metrics"><b id="box-temp">读取中</b></p>
+            <div class="fields">
+              <div class="metrics">风扇 PWM2 <b id="fan-state">—</b></div>
+              <div class="metrics">设定占空比 <b id="fan-duty">—</b></div>
+            </div>
+          </section>
+          <section class="panel">
+            <h2>时钟</h2>
+            <div class="fields">
+              <div class="metrics">系统时间（北京时间） <b id="system-time">—</b></div>
+              <div class="metrics">校时状态 <b id="clock-sync">—</b></div>
+              <div class="metrics">硬件时钟 RTC（北京时间） <b id="rtc0">—</b></div>
+            </div>
+          </section>
+        </div>
+        <div class="controls">
+          <section class="panel" style="grid-column: 1 / -1">
+            <h2>蜂鸣器</h2>
+            <div class="actions">
+              <button id="test-buzzer" type="button" class="primary" disabled>试鸣（0.3 秒）</button>
+            </div>
+            <p id="box-result" class="notice" role="status"></p>
+          </section>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>
