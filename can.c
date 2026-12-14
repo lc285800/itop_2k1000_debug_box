@@ -17,7 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FRAME_COUNT 512
+#define FRAME_COUNT 10000
 #define MIN_PERIOD_MS 10
 #define MAX_PERIOD_MS 60000
 #define MAX_REPEAT_COUNT 99999
@@ -54,6 +54,7 @@ struct channel {
 struct event {
     struct can_frame frame;
     unsigned long long ms;
+    unsigned long long sequence;
     unsigned long long periodic_index;
     unsigned periodic_total;
     unsigned channel;
@@ -182,8 +183,8 @@ static void record(unsigned index, int tx, const struct can_frame *frame,
     event->periodic_total = task ? task->count : 0;
     event->channel = index;
     event->tx = tx;
-    if (tx) channels[index].tx++;
-    else if (!(frame->can_id & CAN_ERR_FLAG)) channels[index].rx++;
+    if (tx) event->sequence = ++channels[index].tx;
+    else if (!(frame->can_id & CAN_ERR_FLAG)) event->sequence = ++channels[index].rx;
 }
 
 static void record_received(unsigned index, const struct can_frame *frame)
@@ -240,9 +241,9 @@ static void print_frame(FILE *out, const struct event *event)
         return;
     }
 
-    fprintf(out, "{\"ms\":%llu,\"channel\":\"%s\",\"direction\":\"%s\",\"id\":\"%0*X\","
+    fprintf(out, "{\"ms\":%llu,\"channel\":\"%s\",\"direction\":\"%s\",\"sequence\":%llu,\"id\":\"%0*X\","
             "\"extended\":%s,\"remote\":%s,\"dlc\":%u,\"data\":\"",
-            event->ms, channels[event->channel].name, event->tx ? "TX" : "RX",
+            event->ms, channels[event->channel].name, event->tx ? "TX" : "RX", event->sequence,
             extended ? 8 : 3, id, extended ? "true" : "false", remote ? "true" : "false", frame->can_dlc);
     if (!remote) for (i = 0; i < frame->can_dlc; i++) fprintf(out, "%02X", frame->data[i]);
     fputc('"', out);
@@ -297,19 +298,20 @@ static void print_diagnostics(FILE *out, struct channel *link, unsigned long lon
     }
 }
 
-void can_status(FILE *out, unsigned long long since, unsigned limit)
+void can_status(FILE *out, unsigned long long since, unsigned limit, int forward)
 {
     unsigned i;
     unsigned long long now = monotonic_ms();
     unsigned long long start = since > latest ? latest : since;
-    int missed = limit && latest - start > limit;
-    if (limit > FRAME_COUNT) limit = FRAME_COUNT;
-    if (limit && latest - start > limit) {
-        start = latest - limit;
-        missed = 1;
-    }
-    fprintf(out, "{\"demo\":%s,\"epoch\":\"%s\",\"latest\":%llu,\"missed\":%s,\"links\":[",
-            demo_mode ? "true" : "false", epoch, latest, missed ? "true" : "false");
+    unsigned long long end = latest;
+    unsigned history = forward ? FRAME_COUNT : limit;
+    int missed;
+    if (history > FRAME_COUNT) history = FRAME_COUNT;
+    missed = limit && latest - start > history;
+    if (missed) start = latest - history;
+    if (forward && latest - start > limit) end = start + limit;
+    fprintf(out, "{\"demo\":%s,\"epoch\":\"%s\",\"latest\":%llu,\"next\":%llu,\"missed\":%s,\"links\":[",
+            demo_mode ? "true" : "false", epoch, latest, end, missed ? "true" : "false");
     for (i = 0; i < CAN_CHANNEL_COUNT; i++) {
         struct channel *link = &channels[i];
         refresh(link);
@@ -324,7 +326,7 @@ void can_status(FILE *out, unsigned long long since, unsigned limit)
     fputs("],\"frames\":[", out);
     if (limit) {
         unsigned long long seq;
-        for (seq = start; seq < latest; seq++) {
+        for (seq = start; seq < end; seq++) {
             if (seq != start) fputc(',', out);
             print_frame(out, &frames[seq % FRAME_COUNT]);
         }

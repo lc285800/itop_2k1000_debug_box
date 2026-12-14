@@ -177,12 +177,14 @@ static void serve(int fd)
         char *end;
         unsigned long long since = strtoull(cursor, &end, 10);
         unsigned long limit = 0;
+        int forward = !is_serial && !is_net && !strncmp(end, "&batch=", 7);
+        if (forward) limit = strtoul(end + 7, NULL, 10);
         if (strncmp(end, "&limit=", 7) == 0) limit = strtoul(end + 7, NULL, 10);
         headers(out, 200, "OK", "application/json; charset=utf-8");
         if (limit > 512) limit = 512;
         if (is_serial) serial_status(out, since, limit);
         else if (is_net) net_status(out, since, limit);
-        else can_status(out, since, limit);
+        else can_status(out, since, limit, forward);
     } else if (!strcmp(path, "/api/box/status")) {
         headers(out, 200, "OK", "application/json; charset=utf-8");
         box_status_read(out);

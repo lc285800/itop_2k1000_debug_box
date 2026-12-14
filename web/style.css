@@ -482,6 +482,28 @@ button.primary:hover {
 .diagnostic-row td:last-child {
   color: var(--amber);
 }
+#can-counts {
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#can-scroll { overflow-anchor: none; }
+#can-scroll table {
+  table-layout: fixed;
+  min-width: 1100px;
+}
+#can-scroll th:first-child { width: 14%; }
+#can-scroll th:nth-child(7) { width: 14%; }
+#can-scroll th:last-child { width: 23%; }
+#can-scroll td {
+  height: 40px;
+  padding-block: 0;
+  line-height: 20px;
+}
+#can-scroll .spacer {
+  padding: 0;
+  border: 0;
+}
 .table-wrap {
   overflow: auto;
   min-height: 150px;

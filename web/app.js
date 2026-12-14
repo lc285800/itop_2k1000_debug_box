@@ -3,7 +3,12 @@
 const get = (id) => document.getElementById(id);
 const monitor = { rows: [], cursor: 0, epoch: null, paused: false, version: 0 };
 const channelNames = ['can0', 'can1'];
-const maxRows = 300;
+const maxRows = 10000;
+const viewport = get('can-scroll');
+const rowHeight = 40;
+let filtered = [];
+let offsets = {};
+let totals = {};
 const localTime = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 });
@@ -109,10 +114,10 @@ function updateSendForm() {
   updateButtons();
 }
 
-function visibleRows() {
+function visibleRows(rows = monitor.rows) {
   const filter = get('filter').value;
   const diagnosticsOnly = get('diagnostics-only').getAttribute('aria-pressed') === 'true';
-  return monitor.rows.filter((frame) => (filter === 'all' || frame.channel === filter) && (!diagnosticsOnly || frame.error));
+  return rows.filter((frame) => (filter === 'all' || frame.channel === filter) && (!diagnosticsOnly || frame.error));
 }
 
 function describeError({ classes, controller, protocol, location }) {
@@ -148,25 +153,66 @@ function rowValues(frame) {
     frame.remote ? '远程请求（RTR）' : '数据帧', frame.dlc, frame.data.match(/../g)?.join(' ') ?? ''];
 }
 
-function renderRows() {
-  const frames = visibleRows();
-  const rows = frames.slice().reverse().map((frame) => {
+function renderRows(added = []) {
+  const top = viewport.scrollTop;
+  filtered = visibleRows();
+  const filter = get('filter').value;
+  const counts = channelNames.filter(name => filter === 'all' || filter === name)
+    .map(name => `${name}  TX ${totals[name + 'TX'] || 0} · RX ${totals[name + 'RX'] || 0}`);
+  get('can-counts').textContent = counts.join('　|　') +
+    `　　筛选 ${filtered.length} 条 · 缓存 ${monitor.rows.length} / ${maxRows}`;
+  get('empty').hidden = filtered.length > 0;
+  const target = top && added.length ? top + visibleRows(added).length * rowHeight : 0;
+  drawWindow(target);
+  viewport.scrollTop = target;
+}
+
+function spacer(count) {
+  const row = document.createElement('tr');
+  row.setAttribute('aria-hidden', 'true');
+  const cell = row.insertCell();
+  cell.colSpan = 9;
+  cell.className = 'spacer';
+  cell.style.height = `${count * rowHeight}px`;
+  return row;
+}
+
+function drawWindow(top = viewport.scrollTop) {
+  const end = Math.max(0, filtered.length - Math.max(0, Math.floor(top / rowHeight) - 8));
+  const start = Math.max(0, end - Math.ceil(viewport.clientHeight / rowHeight) - 18);
+  const rows = filtered.slice(start, end).reverse().map((frame) => {
     const row = document.createElement('tr');
     const task = frame.periodic;
     const [time, ...values] = rowValues(frame);
-    const sequence = task?.total ? `${task.index}/${task.total}` : task?.index ?? '—';
+    const sequence = frame.sequence ?? '—';
     if (frame.error) row.classList.add('diagnostic-row');
     [time, sequence, ...values].forEach((value, index) => {
       const cell = row.insertCell();
       cell.textContent = value;
-      if (index === 1 && task) cell.className = 'period-index';
+      if (index === 1 && !frame.error) {
+        cell.className = 'period-index';
+        if (task) cell.title = `周期发送 ${task.index}/${task.total || '持续'}`;
+      }
       if (index === 3) cell.className = frame.direction.toLowerCase();
     });
     return row;
   });
+  if (end < filtered.length) rows.unshift(spacer(filtered.length - end));
+  if (start) rows.push(spacer(start));
   get('frames').replaceChildren(...rows);
-  get('empty').hidden = rows.length > 0;
 }
+
+let scheduled = false;
+function scheduleDraw() {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(() => {
+    scheduled = false;
+    drawWindow();
+  });
+}
+viewport.addEventListener('scroll', scheduleDraw);
+window.addEventListener('resize', scheduleDraw);
 
 async function api(path, options) {
   const response = await fetch(`/api/can/${path}`, { cache: 'no-store', ...options });
@@ -176,9 +222,10 @@ async function api(path, options) {
 }
 
 async function poll() {
+  let delay = 300;
   const version = monitor.version;
   try {
-    const list = monitor.paused ? '' : `&limit=${maxRows}`;
+    const list = monitor.paused ? '' : '&batch=512';
     const data = await api(`status?since=${monitor.cursor}${list}`);
     const badge = get('connection');
     badge.textContent = data.demo ? '演示模式' : '板端已连接';
@@ -189,22 +236,31 @@ async function poll() {
       monitor.epoch = data.epoch;
       monitor.rows = [];
       monitor.cursor = 0;
+      offsets = {};
+      totals = {};
       renderRows();
       return;
     }
     monitor.epoch = data.epoch;
     if (monitor.paused) return;
-    monitor.cursor = data.latest;
+    monitor.cursor = data.next;
+    if (data.next < data.latest) delay = 0;
     if (data.missed) status('部分历史报文已超出板端缓冲区。', 'bad');
     if (data.frames.length) {
+      for (const frame of data.frames) {
+        if (frame.error) continue;
+        const key = frame.channel + frame.direction;
+        frame.sequence -= offsets[key] || 0;
+        totals[key] = frame.sequence;
+      }
       monitor.rows = monitor.rows.concat(data.frames).slice(-maxRows);
-      renderRows();
+      renderRows(data.frames);
     }
   } catch (error) {
     get('connection').textContent = '连接中断';
     get('connection').className = 'pill bad';
   } finally {
-    setTimeout(poll, 300);
+    setTimeout(poll, delay);
   }
 }
 
@@ -293,13 +349,16 @@ get('pause').addEventListener('click', () => {
 
 get('clear').addEventListener('click', async () => {
   const version = ++monitor.version;
-  monitor.rows = [];
-  renderRows();
   try {
     const data = await api('status?since=0');
     if (version === monitor.version) {
       monitor.epoch = data.epoch;
       monitor.cursor = data.latest;
+      totals = {};
+      for (const link of data.links) {
+        offsets[link.name + 'TX'] = link.tx;
+        offsets[link.name + 'RX'] = link.rx;
+      }
       monitor.rows = [];
       monitor.version += 1;
       renderRows();
@@ -312,8 +371,11 @@ get('clear').addEventListener('click', async () => {
 get('export').addEventListener('click', () => {
   const frames = visibleRows();
   if (!frames.length) return status('当前通道没有可导出的报文。', 'bad');
-  const csvRows = [['时间', '通道', '方向', 'CAN ID', '格式', '类型', 'DLC', '数据（HEX）', '周期序号', '周期总数']];
-  frames.forEach((frame) => csvRows.push([...rowValues(frame), frame.periodic?.index ?? '', frame.periodic?.total || '']));
+  const csvRows = [['时间', '序号', '通道', '方向', 'CAN ID', '格式', '类型', 'DLC', '数据（HEX）', '周期序号', '周期总数']];
+  frames.forEach((frame) => {
+    const [time, ...values] = rowValues(frame);
+    csvRows.push([time, frame.sequence ?? '', ...values, frame.periodic?.index ?? '', frame.periodic?.total || '']);
+  });
   const csv = '\ufeff' + csvRows.map((row) => row.join(',')).join('\r\n') + '\r\n';
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
@@ -325,4 +387,5 @@ get('export').addEventListener('click', () => {
 
 renderChannels(channelNames.map((name) => ({ name, rx: 0, tx: 0 })));
 updateSendForm();
+renderRows();
 poll();
