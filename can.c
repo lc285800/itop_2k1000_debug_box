@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 #define FRAME_COUNT 10000
-#define MIN_PERIOD_MS 10
+#define MIN_PERIOD_MS 1
 #define MAX_PERIOD_MS 60000
 #define MAX_REPEAT_COUNT 99999
 #define DIAGNOSTICS_INTERVAL_MS 1000
@@ -489,7 +489,7 @@ static const char *send_action(unsigned index, const char *format, char **save, 
         if (strtok_r(NULL, " ", save)) return "报文字段无效。";
         return transmit(index, &frame, NULL);
     }
-    if (!parse_unsigned(strtok_r(NULL, " ", save), MIN_PERIOD_MS, MAX_PERIOD_MS, &interval)) return "周期必须为 10～60000 ms。";
+    if (!parse_unsigned(strtok_r(NULL, " ", save), MIN_PERIOD_MS, MAX_PERIOD_MS, &interval)) return "周期必须为 1～60000 ms。";
     if (!parse_unsigned(strtok_r(NULL, " ", save), 0, MAX_REPEAT_COUNT, &count) || strtok_r(NULL, " ", save)) {
         return "发送次数必须为 0～99999，0 表示持续发送。";
     }
