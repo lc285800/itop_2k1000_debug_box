@@ -37,6 +37,8 @@ struct serial_port {
     int fd;
     int opened;
     unsigned generation;
+    unsigned long long log_start;
+    unsigned long long dropped_before;
     struct termios original;
     unsigned baud;
     char format[4];
@@ -227,7 +229,10 @@ static const char *open_port(struct serial_port *port, const char *rate, const c
 static void record(unsigned index, int tx, const unsigned char *data, size_t size,
                    unsigned long long ms, unsigned long long sequence, unsigned total)
 {
-    struct serial_event *event = &events[latest++ % SERIAL_EVENT_COUNT];
+    struct serial_event *event = &events[latest % SERIAL_EVENT_COUNT];
+    if (latest >= SERIAL_EVENT_COUNT && latest - SERIAL_EVENT_COUNT >= ports[event->port].log_start)
+        ports[event->port].dropped_before = latest - SERIAL_EVENT_COUNT + 1;
+    latest++;
     event->ms = ms;
     event->port = index;
     event->tx = tx;
@@ -418,34 +423,42 @@ void serial_status(FILE *out, unsigned long long since, unsigned limit)
     unsigned i;
     struct serial_port snapshot[SERIAL_PORT_COUNT];
     struct serial_event batch[SERIAL_EVENT_COUNT];
-    unsigned long long start, end;
+    unsigned long long end;
     unsigned long long seq;
     if (limit > SERIAL_EVENT_COUNT) limit = SERIAL_EVENT_COUNT;
     pthread_mutex_lock(&mutex);
     end = latest;
-    start = since > end ? end : since;
-    if (limit && end - start > limit) start = end - limit;
+    unsigned count = 0;
+    int missed = 0;
     memcpy(snapshot, ports, sizeof(snapshot));
-    for (seq = start; limit && seq < end; seq++) batch[seq - start] = events[seq % SERIAL_EVENT_COUNT];
+    for (i = 0; limit && i < SERIAL_PORT_COUNT; i++)
+        if (since < ports[i].dropped_before) missed = 1;
+    /* Select the newest visible records, ignoring cleared slots on either port. */
+    for (seq = end; limit && seq > since && end - seq < SERIAL_EVENT_COUNT;) {
+        const struct serial_event *event = &events[--seq % SERIAL_EVENT_COUNT];
+        if (seq < ports[event->port].log_start) continue;
+        if (count == limit) { missed = 1; break; }
+        batch[count++] = *event;
+    }
     pthread_mutex_unlock(&mutex);
     fprintf(out, "{\"demo\":%s,\"epoch\":\"%s\",\"latest\":%llu,\"missed\":%s,\"ports\":[",
-            demo_mode ? "true" : "false", epoch, end, limit && since < start ? "true" : "false");
+            demo_mode ? "true" : "false", epoch, end, missed ? "true" : "false");
     for (i = 0; i < SERIAL_PORT_COUNT; i++) {
         const struct serial_port *port = &snapshot[i];
         fprintf(out, "%s{\"name\":\"%s\",\"device\":\"%s\",\"opened\":%s,\"baud\":%u,"
-                "\"format\":\"%s\",\"tx\":%llu,\"rx\":%llu,\"pending\":%zu,\"error\":\"%s\","
+                "\"format\":\"%s\",\"logStart\":%llu,\"tx\":%llu,\"rx\":%llu,\"pending\":%zu,\"error\":\"%s\","
                  "\"rxIdleMs\":%u,\"rxMode\":\"%s\","
                  "\"periodic\":{\"active\":%s,\"interval\":%u,\"count\":%u,\"sent\":%llu}}",
                 i ? "," : "", port->name, port->device, port->opened ? "true" : "false", port->baud, port->format,
-                port->tx, port->rx, port->pending_size - port->pending_offset, port->error ? port->error : "",
+                port->log_start, port->tx, port->rx, port->pending_size - port->pending_offset, port->error ? port->error : "",
                 rx_idle_ms(port), port->rx_raw ? "raw" : port->rx_idle_override ? "manual" : "auto",
                 port->periodic.active ? "true" : "false", port->periodic.interval, port->periodic.count, port->periodic.sent);
     }
     fputs("],\"events\":[", out);
-    for (seq = start; limit && seq < end; seq++) {
-        const struct serial_event *event = &batch[seq - start];
+    for (seq = 0; seq < count; seq++) {
+        const struct serial_event *event = &batch[count - 1 - seq];
         fprintf(out, "%s{\"ms\":%llu,\"port\":\"%s\",\"direction\":\"%s\",\"hex\":\"",
-                seq == start ? "" : ",", event->ms, snapshot[event->port].name, event->tx ? "TX" : "RX");
+                seq ? "," : "", event->ms, snapshot[event->port].name, event->tx ? "TX" : "RX");
         for (i = 0; i < event->size; i++) fprintf(out, "%02X", event->data[i]);
         fputc('"', out);
         if (event->sequence) fprintf(out, ",\"sequence\":%llu,\"total\":%u", event->sequence, event->total);
@@ -520,6 +533,22 @@ static const char *perform_action(const char *action, char *body)
 
     if (!name || (strcmp(name, "232") && strcmp(name, "485"))) return "请选择 RS-232 或 RS-485。";
     index = strcmp(name, "232") != 0;
+    if (!strcmp(action, "clear")) {
+        struct serial_port *port = &ports[index];
+        if (value) return "清空参数无效。";
+        /* The ring is shared. Keep the other port's cursor and history intact. */
+        port->log_start = latest;
+        port->dropped_before = 0;
+        port->tx = port->rx = 0;
+        port->received_size = 0;
+        /* Keep the unwritten suffix without logging the pre-clear prefix again. */
+        if (port->pending_offset) {
+            port->pending_size -= port->pending_offset;
+            memmove(port->pending, port->pending + port->pending_offset, port->pending_size);
+            port->pending_offset = 0;
+        }
+        return NULL;
+    }
     if (!strcmp(action, "open")) {
         const char *format = strtok_r(NULL, " ", &save);
         if (!value || !format || strtok_r(NULL, " ", &save)) return "串口参数无效。";

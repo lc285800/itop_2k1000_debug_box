@@ -27,6 +27,7 @@ function notice(message, bad = false) {
 }
 
 function renderStatus() {
+  get('net-clear').disabled = !connected || pending;
   const connection = get('net-connection');
   connection.textContent = connected ? snapshot.demo ? '本机回环演示' : '板端已连接' : '连接中断';
   connection.className = `pill ${connected ? snapshot.demo ? 'demo' : 'good' : 'bad'}`;
@@ -216,7 +217,7 @@ get('net-send-form').addEventListener('submit', (event) => {
   action('send', [hex], `已提交 ${hex.length / 2} 字节。`);
 });
 get('net-display').addEventListener('change', renderLog);
-get('net-clear').addEventListener('click', () => { history = []; renderLog(); });
+get('net-clear').addEventListener('click', () => action('clear', ['eth1'], '已清空以太网收发日志和计数。'));
 
 updateMode();
 updateAddressMode();

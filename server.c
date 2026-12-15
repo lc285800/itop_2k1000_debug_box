@@ -144,14 +144,17 @@ static void serve(int fd)
         error(out, 400, "Bad Request", "请求格式无效。");
     } else if (post) {
         if (!strcmp(path, "/api/can/up") || !strcmp(path, "/api/can/down") || !strcmp(path, "/api/can/send") ||
+                   !strcmp(path, "/api/can/clear") ||
             !strcmp(path, "/api/can/periodic-start") || !strcmp(path, "/api/can/periodic-stop")) {
             message = can_action(path + strlen("/api/can/"), body);
         } else if (!strcmp(path, "/api/serial/open") || !strcmp(path, "/api/serial/close") ||
-                   !strcmp(path, "/api/serial/send") || !strcmp(path, "/api/serial/rx-idle") ||
+                   !strcmp(path, "/api/serial/send") ||
+                   !strcmp(path, "/api/serial/clear") || !strcmp(path, "/api/serial/rx-idle") ||
                    !strcmp(path, "/api/serial/periodic-start") || !strcmp(path, "/api/serial/periodic-stop")) {
             message = serial_action(path + strlen("/api/serial/"), body);
         } else if (!strcmp(path, "/api/net/configure") || !strcmp(path, "/api/net/dhcp") || !strcmp(path, "/api/net/ping") ||
-                   !strcmp(path, "/api/net/start") || !strcmp(path, "/api/net/stop") || !strcmp(path, "/api/net/send")) {
+                   !strcmp(path, "/api/net/start") || !strcmp(path, "/api/net/stop") || !strcmp(path, "/api/net/send") ||
+                   !strcmp(path, "/api/net/clear")) {
             message = net_action(path + strlen("/api/net/"), body);
         } else if (!strcmp(path, "/api/box/test")) {
             message = box_status_test(body);

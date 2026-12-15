@@ -26,6 +26,7 @@ function activePort() {
 }
 
 function renderStatus() {
+  get('serial-clear').disabled = !connected || pending;
   const port = activePort();
   const opened = port?.opened ?? false;
   const task = port?.periodic;
@@ -160,6 +161,14 @@ async function poll() {
       decoders.clear();
       renderRows();
     } else {
+      for (const port of status.ports) {
+        const previous = snapshot?.ports.find(item => item.name === port.name);
+        if (!previous || previous.logStart === port.logStart) continue;
+        history = history.filter(event => event.port !== port.name);
+        decoders.delete(port.name + '-RX');
+        decoders.delete(port.name + '-TX');
+        if (selected === port.name) renderRows();
+      }
       if (status.missed) {
         decoders.clear();
         showNotice('部分历史数据已超出板端缓冲区。', true);
@@ -238,12 +247,8 @@ get('serial-send-form').addEventListener('submit', (event) => {
 
 get('serial-display').addEventListener('change', renderRows);
 get('serial-view').addEventListener('change', renderRows);
-get('serial-clear').addEventListener('click', () => {
-  history = history.filter((event) => event.port !== selected);
-  decoders.delete(`${selected}-RX`);
-  decoders.delete(`${selected}-TX`);
-  renderRows();
-});
+get('serial-clear').addEventListener('click', () =>
+  action('clear', [], '已清空 RS-' + selected + ' 收发日志和计数。'));
 get('serial-pause').addEventListener('click', () => {
   paused = !paused;
   get('serial-pause').textContent = paused ? '继续' : '暂停';

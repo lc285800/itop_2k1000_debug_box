@@ -83,6 +83,7 @@ static unsigned long long latest;
 static unsigned long long tx_bytes;
 static unsigned long long rx_bytes;
 static char epoch[64];
+static unsigned log_generation;
 static int simulated;
 
 static unsigned long long milliseconds(clockid_t clock_id)
@@ -620,10 +621,10 @@ void net_status(FILE *out, unsigned long long since, unsigned limit)
     if (link.addresses) inet_ntop(AF_INET, &link.address, address, sizeof(address));
     if (limit > LOG_CAPACITY) limit = LOG_CAPACITY;
     if (limit && latest - start > limit) start = latest - limit;
-    fprintf(out, "{\"epoch\":\"%s\",\"demo\":%s,\"latest\":%llu,\"missed\":%s,"
+    fprintf(out, "{\"epoch\":\"%s-%u\",\"demo\":%s,\"latest\":%llu,\"missed\":%s,"
             "\"link\":{\"present\":%s,\"up\":%s,\"carrier\":%s,\"speed\":%d,\"address\":\"%s\",\"prefix\":%u},"
             "\"session\":{\"mode\":\"%s\",\"state\":\"%s\",\"localPort\":%u,\"pending\":%zu,\"tx\":%llu,\"rx\":%llu,\"peer\":",
-            epoch, simulated ? "true" : "false", latest, limit && since < start ? "true" : "false",
+            epoch, log_generation, simulated ? "true" : "false", latest, limit && since < start ? "true" : "false",
             link.present ? "true" : "false", link.up ? "true" : "false", carrier == 1 ? "true" : "false",
             speed, address, link.prefix, modes[session.mode], state, session.local_port,
             session.size - session.offset, tx_bytes, rx_bytes);
@@ -660,6 +661,11 @@ const char *net_action(const char *action, char *body)
         if (!words[count]) break;
     }
     if (count == 4 && strtok_r(NULL, " ", &save)) return "参数无效。";
+    if (!strcmp(action, "clear") && count == 1 && !strcmp(words[0], DEVICE)) {
+        latest = tx_bytes = rx_bytes = 0;
+        log_generation++;
+        return NULL;
+    }
     if (!strcmp(action, "configure") && count == 2) return configure(words[0], words[1]);
     if (!strcmp(action, "dhcp") && count == 1 && !strcmp(words[0], DEVICE)) return switch_profile("dhcp", NULL);
     if (profile.switching && (!strcmp(action, "start") || !strcmp(action, "ping"))) return "eth1 正在切换地址，请稍候。";

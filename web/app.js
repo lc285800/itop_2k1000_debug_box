@@ -7,7 +7,6 @@ const maxRows = 10000;
 const viewport = get('can-scroll');
 const rowHeight = 40;
 let filtered = [];
-let offsets = {};
 let totals = {};
 const localTime = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -90,6 +89,7 @@ function renderDiagnostics() {
 }
 
 function updateButtons() {
+  get('clear').disabled = pending;
   document.querySelectorAll('form button').forEach((button) => { button.disabled = pending; });
   const task = latestLink.find((link) => link.name === get('tx-channel').value)?.periodic;
   const running = task?.state === 'running';
@@ -236,7 +236,7 @@ async function poll() {
       monitor.epoch = data.epoch;
       monitor.rows = [];
       monitor.cursor = 0;
-      offsets = {};
+      delay = 0;
       totals = {};
       renderRows();
       return;
@@ -250,7 +250,6 @@ async function poll() {
       for (const frame of data.frames) {
         if (frame.error) continue;
         const key = frame.channel + frame.direction;
-        frame.sequence -= offsets[key] || 0;
         totals[key] = frame.sequence;
       }
       monitor.rows = monitor.rows.concat(data.frames).slice(-maxRows);
@@ -347,26 +346,8 @@ get('pause').addEventListener('click', () => {
   get('pause').setAttribute('aria-pressed', String(monitor.paused));
 });
 
-get('clear').addEventListener('click', async () => {
-  const version = ++monitor.version;
-  try {
-    const data = await api('status?since=0');
-    if (version === monitor.version) {
-      monitor.epoch = data.epoch;
-      monitor.cursor = data.latest;
-      totals = {};
-      for (const link of data.links) {
-        offsets[link.name + 'TX'] = link.tx;
-        offsets[link.name + 'RX'] = link.rx;
-      }
-      monitor.rows = [];
-      monitor.version += 1;
-      renderRows();
-    }
-  } catch (error) {
-    status('暂时无法读取板端日志位置。', 'bad');
-  }
-});
+get('clear').addEventListener('click', () =>
+  action('clear', ['all'], '已清空两路 CAN 报文和收发计数。'));
 
 get('export').addEventListener('click', () => {
   const frames = visibleRows();

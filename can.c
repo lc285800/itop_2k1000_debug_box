@@ -65,6 +65,7 @@ static struct channel channels[] = {{.name = "can0", .fd = -1}, {.name = "can1",
 static struct event frames[FRAME_COUNT];
 static unsigned long long latest;
 static char epoch[64];
+static unsigned log_generation;
 static int demo_mode;
 static int control_socket = -1;
 
@@ -310,8 +311,8 @@ void can_status(FILE *out, unsigned long long since, unsigned limit, int forward
     missed = limit && latest - start > history;
     if (missed) start = latest - history;
     if (forward && latest - start > limit) end = start + limit;
-    fprintf(out, "{\"demo\":%s,\"epoch\":\"%s\",\"latest\":%llu,\"next\":%llu,\"missed\":%s,\"links\":[",
-            demo_mode ? "true" : "false", epoch, latest, end, missed ? "true" : "false");
+    fprintf(out, "{\"demo\":%s,\"epoch\":\"%s-%u\",\"latest\":%llu,\"next\":%llu,\"missed\":%s,\"links\":[",
+            demo_mode ? "true" : "false", epoch, log_generation, latest, end, missed ? "true" : "false");
     for (i = 0; i < CAN_CHANNEL_COUNT; i++) {
         struct channel *link = &channels[i];
         refresh(link);
@@ -502,6 +503,14 @@ const char *can_action(const char *action, char *body)
     unsigned index, bitrate;
     struct channel *link;
 
+    if (!strcmp(action, "clear")) {
+        if (strcmp(body, "all")) return "清空参数无效。";
+        latest = 0;
+        log_generation++;
+        for (index = 0; index < CAN_CHANNEL_COUNT; index++)
+            channels[index].tx = channels[index].rx = 0;
+        return NULL;
+    }
     name = strtok_r(body, " ", &save);
     if (!name || (strcmp(name, "can0") && strcmp(name, "can1"))) return "请选择 can0 或 can1。";
     value = strtok_r(NULL, " ", &save);
